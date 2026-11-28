@@ -22,7 +22,10 @@
 #endif
 
 #include "check.h"
+#include "rekit/family_root.h"
+#include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/shared_original.h"
 #include "rekit/game_folder.h"
 #include "rekit/sdl/setup_serve.h"
 #include "rekit/status.h"
@@ -293,4 +296,50 @@ TEST(setup_served_extras_when_the_game_has_them) {
   row.copy = "/x", row.copy_missing = {"music"};
   SetupMessage back;
   EXPECT(rekit::parse_setup_message(rekit::setup_message_json(row), &back) && !back.done && back.stage.empty() && back.copy == "/x");
+}
+
+// --shared (2026-11-28): the launcher asks the game to copy another family game's original files (rekit/shared_original.h)
+// before it downloads them; only a game with a source_files list answers; none found is a failure in plain words.
+TEST(setup_served_shared_copy) {
+  struct ProcessEnv {
+    std::vector<std::pair<std::string, std::string>> was;
+    std::vector<std::string> unset;
+    void set(const char* name, const std::string& value) {
+      if (const char* v = std::getenv(name)) was.push_back({name, v});
+      else unset.push_back(name);
+      setenv(name, value.c_str(), 1);
+    }
+    ~ProcessEnv() {
+      for (const auto& [n, v] : was) setenv(n.c_str(), v.c_str(), 1);
+      for (const std::string& n : unset) unsetenv(n.c_str());
+    }
+  } penv;
+  const fs::path home = tmp("shared-home");
+  std::error_code ec;
+  fs::remove_all(home, ec);
+  penv.set("HOME", home.string());
+  penv.set("XDG_DATA_HOME", (home / "share").string());
+  penv.set("REKIT_APPLICATIONS", (home / "Applications").string());
+  penv.set("RE_KIT_TEST", "1");
+  fs::create_directories(home / "Applications");
+  int installs = 0;
+  Game g = demo(&installs);
+  EXPECT(rekit::sdl::serves_setup({"--shared"}));
+  const Served none = ask(g, {"--shared"}, (home / "user").string());
+  EXPECT(none.r.exit == rekit::kSetupFailed && none.last.summary == "not a setup this game answers");
+  auto h = [](const std::string& s) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+  const std::string src(64, 'c');
+  std::string why;
+  EXPECT(rekit::parse_source_files("source " + src + " demo.adf\n" + h("DEMO v2") + " 7 demo.dat\n", &g.source_files, &why));
+  const Served nothing = ask(g, {"--shared"}, (home / "user").string());
+  EXPECT(nothing.r.exit == rekit::kSetupFailed && !nothing.last.ok && nothing.last.summary == "no other game holds these original files");
+  const fs::path other = fs::path(rekit::default_family_root(false)) / "Demo Two";
+  put(other / rekit::kGameFolderMark, "game=demo2\n");
+  put(other / "install" / "demo.dat", "DEMO v2");
+  rekit::write_source_record((other / "install").string(), src, "demo.adf", "", &why);
+  const fs::path folder = home / "Applications" / "BattleTech" / "Demo Game";
+  const Served s = ask(g, {"--shared", "--folder", folder.string()}, (home / "user").string());
+  EXPECT(s.r.exit == rekit::kSetupReady && s.last.ok && fs::equivalent(s.last.where, folder / "install", ec) && s.r.install_dir == s.last.where);
+  EXPECT(!s.steps.empty() && s.steps[0].stage == "Copying the game files" && installs == 0);
+  EXPECT(rekit::read_source_record((folder / "install").string()) == src && fs::exists(folder / rekit::kGameFolderMark));
 }

@@ -120,7 +120,12 @@ TEST(shared_original_a_match_copies) {
   put(f.sibling / "SAVES/GAME1.SAV", "the other game's own");  // not on the list: never copied
   const std::string record_was = read(f.sibling / rekit::kSourceRecord), manifest_was = read(f.sibling / rekit::kFilesManifest);
   double last = 0;
-  const rekit::SharedCopy r = f.copy([&](double x, const std::string&) { return last = x, true; });
+  bool marked_at_accept = false;  // the mark kept until the rename: a kill at any point leaves a folder known as the kit's
+  const rekit::SharedCopy r = f.copy([&](double x, const std::string&) { return last = x, true; },
+                                     [&](const std::string& dir, std::string*) {
+                                       return marked_at_accept = fs::exists(fs::path(dir) / rekit::kSharedCopyMark), true;
+                                     });
+  EXPECT(marked_at_accept);
   EXPECT(r.ok && r.sha256 == kZipSha && fs::equivalent(r.from, f.sibling) && last == 1.0);
   EXPECT(read(f.out / "BTECH.EXE") == "the program" && read(f.out / "DATA/MAP.DAT") == "a map");
   EXPECT(!fs::exists(f.out / "SAVES") && !fs::exists(f.out.string() + ".part") && !fs::exists(f.out / rekit::kSharedCopyMark));
@@ -219,6 +224,20 @@ TEST(shared_original_the_part_folder) {
   put(part / "BTECH.EXE", "half");
   rekit::SharedCopy r = f.copy();
   EXPECT(r.ok && read(f.out / "BTECH.EXE") == "the program" && !fs::exists(part));
+  // Killed after the whole copy, before the rename (every file there, the mark kept): cleared and made again.
+  fs::remove_all(f.out);
+  put(part / rekit::kSharedCopyMark, "x");
+  put(part / "BTECH.EXE", "the program");
+  put(part / "DATA/MAP.DAT", "a map");
+  r = f.copy();
+  EXPECT(r.ok && !fs::exists(part) && !fs::exists(f.out / rekit::kSharedCopyMark) && rekit::check_files(f.out.string(), {}, nullptr).ok());
+  // Killed after the rename, before the mark came out: the install folder is the kit's, made again.
+  fs::remove_all(f.out);
+  put(f.out / rekit::kSharedCopyMark, "x");
+  put(f.out / "BTECH.EXE", "the program");
+  r = f.copy();
+  EXPECT(r.ok && !fs::exists(f.out / rekit::kSharedCopyMark) && read(f.out / "DATA/MAP.DAT") == "a map");
+  EXPECT(read(f.out / rekit::kFilesManifest).find(rekit::kSharedCopyMark) == std::string::npos);
   // Someone else's folder by that name: never written to.
   fs::remove_all(f.out);
   put(part / "NOTES.TXT", "mine");

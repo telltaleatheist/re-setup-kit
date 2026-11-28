@@ -257,7 +257,10 @@ source.
   - The files go into `<L>/install.part`, made fresh. The kit's mark comes
     first, and an unmarked `.part` that holds anything is never written to.
     When everything is in and checked, the folder is renamed to
-    `<L>/install`, so an interrupted copy never looks complete. The source is
+    `<L>/install`, so an interrupted copy never looks complete. The mark
+    stays until the rename is done and comes out of `<L>/install` after it:
+    a kill at any point leaves a marked `.part` or a marked `install`, which
+    the next try knows as the kit's own and makes again. The source is
     only read, never written.
   - **Real copies:** each file is read and written as bytes, with no
     hardlink, no symlink and no clone (not even an APFS copy-on-write
@@ -291,9 +294,11 @@ source.
   found folder, exactly as its own search would, never copied into
   `L/install` and never written. Copying applies only to a family game's own
   `install/`, as above.
-- **The launcher** calls `copy_shared_original` before its own download, into
-  the game's `L/install`. The game then reads that folder in place through
-  `--setup --install`. The launcher and the game behave the same, and the
+- **The launcher** has no game's list, so it asks the game: `--setup --shared
+  [--folder L]` (served, rekit/sdl/setup_serve.h) runs the same copy into
+  `L/install` and answers ok and where, or why not ("no other game holds
+  these original files"). On a failure the launcher downloads as before and
+  hands the file to `--setup --install`, whose install records the source. The launcher and the game behave the same, and the
   file is fetched once whichever side gets there first.
 - **Checks:** a recipe without `source_files` never copies; a match copies;
   a source of another sha256 downloads; a

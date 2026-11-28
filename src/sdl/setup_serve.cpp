@@ -57,7 +57,7 @@ std::shared_ptr<std::atomic<bool>> watch_cancel() {
 
 bool serves_setup(const std::vector<std::string>& args) {
   if (args.empty()) return false;
-  return args[0] == "--describe" || args[0] == "--search" || args[0] == "--copies" ||
+  return args[0] == "--describe" || args[0] == "--search" || args[0] == "--copies" || args[0] == "--shared" ||
          ((args[0] == "--look" || args[0] == "--install" || args[0] == "--add" || args[0] == "--first-run") && args.size() >= 2);
 }
 
@@ -81,6 +81,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
   }
   const bool hooked = ask == "--copies" ? static_cast<bool>(g.copies) : ask == "--add" ? static_cast<bool>(g.add)
                      : ask == "--first-run"                         ? static_cast<bool>(g.first_run)
+                     : ask == "--shared"                            ? !g.source_files.empty()
                                                                     : true;
   if (!serves_setup(args) || !hooked) {
     result.exit = kSetupFailed, result.error = m.summary = "not a setup this game answers";
@@ -100,7 +101,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
     return send(m), result;
   }
   std::string folder;
-  for (size_t i = 2; i + 1 < args.size(); ++i)
+  for (size_t i = ask == "--shared" ? 1 : 2; i + 1 < args.size(); ++i)  // --shared takes no pick
     if (args[i] == "--folder") folder = args[i + 1];
   const auto stop = watch_cancel();
   // At most one line every 50 ms, and each stage's first.
@@ -118,6 +119,14 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
       return !stop->load();
     };
   };
+  if (ask == "--shared") {  // another family game's copy of the original files, before the launcher downloads them
+    const InstallResult r = detail::shared_copy(g, g.source_files, folder, o, progress(0, 1.0));
+    m.ok = r.ok, m.cancelled = r.cancelled, m.where = result.install_dir = r.install_dir;
+    m.summary = r.ok || r.cancelled || !r.summary.empty() ? r.summary : "no other game holds these original files";
+    result.exit = r.ok ? kSetupReady : r.cancelled ? kSetupCancelled : kSetupFailed;
+    if (result.exit == kSetupFailed) result.error = m.summary;
+    return send(m), result;
+  }
   if (ask == "--add" || ask == "--first-run") {
     InstallResult r;
     try {

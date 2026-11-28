@@ -254,6 +254,8 @@ SharedCopy copy_shared_original(const std::vector<SourceFiles>& lists, const std
   if (from.empty()) return r;
   const fs::path to(out), part(out + ".part");
   std::error_code ec;
+  // A try killed after its rename and before its mark came out: ours, made again.
+  if (real_dir(to) && fs::is_regular_file(fs::symlink_status(to / kSharedCopyMark, ec))) fs::remove_all(to, ec);
   if (is_link(to) || (fs::exists(to, ec) && (!real_dir(to) || !fs::is_empty(to, ec))))
     return r.why = "the install folder already holds files", r;
   std::vector<std::string> reasons;
@@ -278,14 +280,13 @@ SharedCopy copy_shared_original(const std::vector<SourceFiles>& lists, const std
       if (!(ok = copy_checked(s, d, f, &done, total, progress, &cancelled, &why))) break;
     }
     if (ok && !real_dir(src)) ok = false, why = "the other game's files went away";
-    if (ok) {
-      fs::remove(part / kSharedCopyMark, ec);
-      if (accept && !accept(part.string(), &why)) ok = false, fs::remove_all(part, ec);
-    }
+    // The mark stays until the rename is done: a kill at any point leaves a folder the next try knows as its own.
+    if (ok && accept && !accept(part.string(), &why)) ok = false, fs::remove_all(part, ec);
     if (ok) {
       if (fs::exists(to, ec)) fs::remove(to, ec);  // empty, checked above
       fs::rename(part, to, ec);
       if (ec) ok = false, why = "the copied files could not be put in place", fs::remove_all(part, ec);
+      else fs::remove(to / kSharedCopyMark, ec);
     } else {
       fs::remove_all(part, ec);
     }

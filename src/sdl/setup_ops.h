@@ -35,5 +35,12 @@ std::string in_place_dir(const Game& g, const Found& found, const std::string& f
 // is used as it is: nothing copied, claimed or recorded.
 InstallResult install(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, const ProgressFn& progress,
                       bool downloaded = false);
+// Another family game's install made from one of `lists`' sources, copied and checked into the install folder
+// (`folder`/install, claimed first, else the default; rekit/shared_original.h), the game's rules asked of the copy.
+// summary: "copied from <install>", or why not ("" when no other game holds them).
+InstallResult shared_copy(const Game& g, const std::vector<SourceFiles>& lists, const std::string& folder,
+                          const SetupOptions& o, const ProgressFn& progress);
+// This game's own folders, never a source to copy from: the files in use, the user folder's install/, `out`.
+std::vector<std::string> shared_exclude(const SetupOptions& o, const std::string& out);
 
 }  // namespace rekit::sdl::detail

@@ -188,4 +188,30 @@ InstallResult install(const Game& g, const Found& found, const std::string& fold
   return r;
 }
 
+std::vector<std::string> shared_exclude(const SetupOptions& o, const std::string& out) {
+  std::vector<std::string> ex = {o.in_use, out};
+  if (!o.user_folder.empty()) ex.push_back((fs::path(o.user_folder) / "install").string());
+  return ex;
+}
+
+InstallResult shared_copy(const Game& g, const std::vector<SourceFiles>& lists, const std::string& folder,
+                          const SetupOptions& o, const ProgressFn& progress) {
+  InstallResult r;
+  std::string error;
+  if (!folder.empty() && !claim_game_folder(folder, g.folder_key, &error)) return r.summary = error, r;
+  const std::string out = out_dir(folder, o.default_out);
+  const SourceRules rules = g.rules;
+  const SharedCopy c = copy_shared_original(
+      lists, g.folder_key, out, shared_exclude(o, out),
+      [&rules](const std::string& dir, std::string* why) {
+        if (find_source(dir, rules).kind != Found::kNothing) return true;
+        return *why = "the copied files are not a copy the game reads", false;
+      },
+      [&progress](double x, const std::string& file) { return !progress || progress({"Copying the game files", x, file}); });
+  r.ok = c.ok, r.cancelled = c.cancelled;
+  r.summary = c.ok ? "copied from " + c.from : c.cancelled ? "Stopped. Nothing was changed." : c.why;
+  if (c.ok) r.install_dir = out;
+  return r;
+}
+
 }  // namespace rekit::sdl::detail

@@ -14,6 +14,10 @@
 //   --copies                       a line for each copy on this computer (SetupMessage::copy), then done: ok
 //   --add <pick>                   what the pick holds that the files in use lack, added; ok and the summary
 //   --first-run <step>             a pending first-run step ("movies") done now; ok and the summary
+//   --shared [--folder <dir>]      (Game::source_files; 2026-11-28) another family game's install made from one of the
+//                                  game's listed sources, copied and checked in (rekit/shared_original.h): ok and
+//                                  where; or the summary why not ("no other game holds these original files"), when the
+//                                  launcher downloads them as before
 //
 // A game without the hook answers done, not ok, "not a setup this game answers", and exits kSetupFailed.
 //

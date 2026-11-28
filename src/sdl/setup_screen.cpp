@@ -706,36 +706,16 @@ bool Screen::start_shared_copy() {
         break;
       }
   if (lists.empty()) return false;
-  std::vector<std::string> shas, exclude = {o_.in_use};
+  std::vector<std::string> shas;
   for (const SourceFiles& l : lists) shas.push_back(l.sha256);
-  if (!o_.user_folder.empty()) exclude.push_back((fs::path(o_.user_folder) / "install").string());
-  const std::string out = out_dir();
-  exclude.push_back(out);
-  const std::vector<std::string> from = shared_original_candidates(g_.folder_key, shas, exclude);
+  const std::vector<std::string> from = shared_original_candidates(g_.folder_key, shas, detail::shared_exclude(o_, out_dir()));
   if (from.empty()) return false;
   say("original: copying from %s", from.front());
   auto w = std::make_unique<Work>();
   w->kind = Work::kShared;
   w->title = "COPYING THE GAME FILES";
   w->sub = "From " + fs::path(from.front()).parent_path().filename().string();
-  const std::string key = g_.folder_key, folder = into_;
-  const SourceRules rules = g_.rules;
-  start_work(std::move(w), [lists, key, out, exclude, folder, rules](const ProgressFn& f) {
-    InstallResult r;
-    std::string error;
-    if (!folder.empty() && !claim_game_folder(folder, key, &error)) return r.summary = error, r;
-    const SharedCopy c = copy_shared_original(
-        lists, key, out, exclude,
-        [&rules](const std::string& dir, std::string* why) {
-          if (find_source(dir, rules).kind != Found::kNothing) return true;
-          return *why = "the copied files are not a copy the game reads", false;
-        },
-        [&f](double x, const std::string& file) { return !f || f({"Copying the game files", x, file}); });
-    r.ok = c.ok, r.cancelled = c.cancelled;
-    r.summary = c.ok ? "copied from " + c.from : c.cancelled ? "Stopped. Nothing was changed." : c.why;
-    if (c.ok) r.install_dir = out;
-    return r;
-  });
+  start_work(std::move(w), [lists, g = g_, folder = into_, o = o_](const ProgressFn& f) { return detail::shared_copy(g, lists, folder, o, f); });
   return true;
 }
 
