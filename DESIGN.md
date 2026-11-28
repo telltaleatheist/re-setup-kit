@@ -247,8 +247,8 @@ source.
     user folder in the family settings root, its `install/` (every install
     before the family folder).
   - **What it takes:** only an `install/` holding a `rebuild-source.txt`
-    whose sha256 is one of this game's sources and a `rebuild-files.sha256`,
-    in a folder that is not this game's own. Nothing else is ever a source
+    whose sha256 is one of this game's sources, in a folder that is not this
+    game's own. Nothing else is ever a source
     to copy.
 - **The copy:**
   - The files go into `<L>/install.part`, made fresh. The kit's mark comes
@@ -261,16 +261,16 @@ source.
     clone: `std::filesystem::copy_file` may clone on a Mac, so it isn't
     used). Two games then never share a file, and uninstalling either
     leaves the other whole.
-  - **The check:** every file is hashed as it is written, and its size and
-    sha256 must match the line for it.
-    - Which lines: the receiving game trusts no other install's record by
-      itself. The lines must come from this game's own known list of the
-      source's files when it has one (a recipe's `source_files`), else from
-      the source install's `rebuild-files.sha256`. Two conditions apply to
-      that record: every file it names must still match it when read (so a
-      file damaged since that install is caught), and the copied result
-      must pass this game's own find rules (`find_source` with its
-      `SourceRules`: the program, its revision), exactly as a pick would.
+  - **The check, against this game's own list:** the copy runs only when
+    the receiving game's recipe carries `source_files` for that source: the
+    name, size and sha256 of each file the source unpacks to. No other
+    install's record is a trust anchor. Without the list the game downloads,
+    as before. Games sharing a source ship the same list, generated once from
+    the catalog's file by the kit's `tools/source_files.py`, so both lists
+    come from one run. Hashes and sizes are not game material.
+    - Every listed file is copied, hashed as it is written, and its size and
+      sha256 must match the list; the copied result must also pass this
+      game's own find rules (`find_source`), as a pick would.
     - On any mismatch, a missing or unreadable file, a source folder gone
       part way, or the rules refusing it, the `.part` folder is removed and
       the setup downloads as before. The reason goes in the log (`original:
@@ -287,7 +287,8 @@ source.
   the game's `L/install`. The game then reads that folder in place through
   `--setup --install`. The launcher and the game behave the same, and the
   file is fetched once whichever side gets there first.
-- **Checks:** a match copies; a source of another sha256 downloads; a
+- **Checks:** a recipe without `source_files` never copies; a match copies;
+  a source of another sha256 downloads; a
   corrupted file downloads; the source vanishing part way downloads (nothing
   left in `L`); a player's copy is read in place, not copied; an
   interrupted copy leaves only the `.part`, which the next try clears.
