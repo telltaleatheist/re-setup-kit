@@ -112,6 +112,11 @@ bool swap_in(const std::string& fresh, const std::string& target, const std::str
 // `target`. Returns a line for each entry moved back (for the game's log); nothing happens when `target` is missing.
 std::vector<std::string> mend_stay(const std::string& target, const std::vector<std::string>& stay, const std::string& marker);
 
+// After mend_stay: a <target>.old an earlier folder update left (2026-11-28: on Windows its helper then skipped every
+// later swap silently, and the restart said all was well). Removed when it holds `marker` (the game's); else left,
+// and `in_way` set: the update can't go on while it is there. A line for each (for the game's log).
+std::vector<std::string> clear_stale_old(const std::string& target, const std::string& marker, bool* in_way);
+
 // The player's files are backed up before an update changes anything with rekit/backup.h (back_up).
 
 // The player's update choices and the last start-up check, in <user_folder>/rekit-updates.txt.
@@ -154,6 +159,9 @@ bool extract_appimage(const std::string& file, const std::string& to, const std:
 // the unpacked `fresh` moved into `target`'s place (the old moved aside first, put back on a failure, removed last);
 // then `restart` started and the script and the download removed. Paths are UTF-8, and the script (written as UTF-8,
 // no BOM) sets cmd's code page to 65001 first. "" when a path holds a character the script can't carry (% or ").
+// The folder script's failure path leaves its reason in this file beside the script (the kit's update folder); the
+// next start logs it with the "did not finish" notice and removes it.
+inline constexpr const char* kUpdateFailedName = "rekit-update-failed.txt";
 std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart);
 // `stay`: as swap_in's, moved from `target` into `fresh` before the old copy moves aside (so before it is removed), and
 // back on a failure.

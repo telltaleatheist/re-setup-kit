@@ -252,7 +252,8 @@ TEST(update_appimage_extract) {
       "#!/bin/sh\n"
       "[ \"$#\" = 1 ] && [ \"$1\" = --appimage-extract ] || exit 3\n"
       "[ -z \"$REKIT_GAME_ONLY\" ] || exit 4\n"
-      "mkdir -p squashfs-root/usr/bin && echo new > squashfs-root/usr/bin/demo && pwd > squashfs-root/cwd.txt\n");
+      "mkdir -p squashfs-root/usr/bin squashfs-root/usr/lib && echo new > squashfs-root/usr/bin/demo && chmod +x squashfs-root/usr/bin/demo\n"
+      "echo lib > squashfs-root/usr/lib/data && pwd > squashfs-root/cwd.txt\n");
   setenv("REKIT_GAME_ONLY", "1", 1);  // the game's environment: never passed on
   const bool ok = rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out").string(), "usr/bin/demo", 20, &error);
   std::printf("  extract: %d (%s)\n", ok, error.c_str());
@@ -260,6 +261,9 @@ TEST(update_appimage_extract) {
   EXPECT(read(dir / "out" / "cwd.txt").find("out.appimage") != std::string::npos);
   EXPECT(!rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out").string(), "usr/bin/demo", 20, &error) &&
          error.find("in the way") != std::string::npos);
+  // A program that is not a runnable file (a folder, a data file): refused.
+  EXPECT(!rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out5").string(), "usr/lib", 20, &error) && !fs::exists(dir / "out5"));
+  EXPECT(!rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out6").string(), "usr/lib/data", 20, &error) && !fs::exists(dir / "out6"));
   // Not the program the player started: nothing kept.
   EXPECT(!rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out2").string(), "usr/bin/other", 20, &error) &&
          error.find("usr/bin/other") != std::string::npos && !fs::exists(dir / "out2") && !fs::exists(dir / "out2.appimage"));
@@ -278,6 +282,28 @@ TEST(update_appimage_extract) {
   fs::remove_all(dir);
 }
 
+// A <folder>.old an earlier update left (2026-11-28: the Windows helper then skipped every later swap and the restart
+// said all was well): the game's (holding its marker) removed; anyone else's left, and the update stopped while it is.
+TEST(update_clears_a_stale_old) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-stale-old";
+  fs::remove_all(dir);
+  bool in_way = true;
+  put(dir / "Game" / "demo.exe", "new");
+  EXPECT(rekit::clear_stale_old((dir / "Game").string(), "demo.exe", &in_way).empty() && !in_way);  // none
+  put(dir / "Game.old" / "demo.exe", "old"), put(dir / "Game.old" / "data" / "a", "a");
+  std::vector<std::string> said = rekit::clear_stale_old((dir / "Game").string(), "demo.exe", &in_way);
+  for (const std::string& line : said) std::printf("  %s\n", line.c_str());
+  EXPECT(said.size() == 1 && !in_way && !fs::exists(dir / "Game.old") && read(dir / "Game" / "demo.exe") == "new");
+  put(dir / "Game.old" / "photo.jpg", "the player's");
+  said = rekit::clear_stale_old((dir / "Game").string(), "demo.exe", &in_way);
+  EXPECT(said.size() == 1 && in_way && said[0].find("not this game's") != std::string::npos && read(dir / "Game.old" / "photo.jpg") == "the player's");
+  fs::remove_all(dir / "Game.old");
+  put(dir / "Game.old", "a file");
+  EXPECT(rekit::clear_stale_old((dir / "Game").string(), "demo.exe", &in_way).size() == 1 && in_way && fs::exists(dir / "Game.old"));
+  EXPECT(rekit::clear_stale_old((dir / "Game").string(), "", &in_way).size() == 1 && in_way);  // no marker: never the game's
+  fs::remove_all(dir);
+}
+
 TEST(update_windows_scripts) {
   const std::string s = rekit::windows_setup_script("C:\\Temp\\Demo-Setup-v1.4.0.exe", false, 4321, "C:\\Games\\Demo\\demo.exe");
   EXPECT(s.find("tasklist /FI \"PID eq 4321\" /NH 2>nul | find \" 4321 \"") != std::string::npos);
@@ -289,8 +315,12 @@ TEST(update_windows_scripts) {
   const std::string jose = "C:\\Users\\Jos\xC3\xA9\\\xE4\xB8\x8B\xE8\xBD\xBD\\Demo-Setup.exe";
   EXPECT(rekit::windows_setup_script(jose, false, 1, "").find("start \"\" /wait \"" + jose + "\" /VERYSILENT") != std::string::npos);
   const std::string f = rekit::windows_folder_script("C:\\Games\\Demo.new", "C:\\Games\\Demo", 7, "C:\\Games\\Demo\\demo.exe");
-  EXPECT(f.find("move \"C:\\Games\\Demo\" \"C:\\Games\\Demo.old\" >nul || goto keep") != std::string::npos);
-  EXPECT(f.find("|| (move \"C:\\Games\\Demo.old\" \"C:\\Games\\Demo\" >nul & goto keep)") != std::string::npos);
+  EXPECT(f.find("move \"C:\\Games\\Demo\" \"C:\\Games\\Demo.old\" >nul || goto back") != std::string::npos);
+  EXPECT(f.find("|| (move \"C:\\Games\\Demo.old\" \"C:\\Games\\Demo\" >nul & goto back)") != std::string::npos);
+  // A .old still there is the failure path, never a silent skip; the failure path leaves its reason for the next start.
+  EXPECT(f.find("if exist \"C:\\Games\\Demo.old\" goto back\r\n") != std::string::npos && f.find("goto keep\r\n:back") != std::string::npos);
+  EXPECT(f.find("> \"%~dp0rekit-update-failed.txt\"") > f.find(":back") && f.find("> \"%~dp0rekit-update-failed.txt\"") < f.find(":keep"));
+  EXPECT(f.find(".old\" goto keep") == std::string::npos);
   // Out of the game's folder before the move (Windows won't move a process's current folder), and started again in it.
   EXPECT(f.find("setlocal\r\ncd /d \"%~dp0\"\r\n") != std::string::npos && f.find("cd /d \"%~dp0\"") < f.find("move "));
   EXPECT(f.find("start \"\" /d \"C:\\Games\\Demo\" \"C:\\Games\\Demo\\demo.exe\"") != std::string::npos);

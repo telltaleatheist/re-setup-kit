@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #if !defined(_WIN32)
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -251,6 +252,25 @@ std::vector<std::string> mend_stay(const std::string& target, const std::vector<
   return said;
 }
 
+std::vector<std::string> clear_stale_old(const std::string& target, const std::string& marker, bool* in_way) {
+  std::vector<std::string> said;
+  if (in_way) *in_way = false;
+  std::error_code ec;
+  const fs::path old(target + ".old");
+  const fs::file_status st = fs::symlink_status(old, ec);
+  if (!fs::exists(st)) return said;
+  if (!fs::is_directory(st) || marker.empty() || !there(old / marker)) {
+    if (in_way) *in_way = true;
+    said.push_back(old.string() + " is in the way and is not this game's: it stays, and the game can't update while it is there");
+    return said;
+  }
+  fs::remove_all(old, ec);
+  if (ec && in_way) *in_way = true;
+  said.push_back(old.string() + (ec ? " (left by an earlier update) could not be removed (" + ec.message() + ")"
+                                    : " (left by an earlier update) removed"));
+  return said;
+}
+
 bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error,
              const std::vector<std::string>& stay) {
   std::error_code ec;
@@ -467,16 +487,21 @@ std::string windows_folder_script(const std::string& fresh, const std::string& t
       if (!script_safe(n)) return {};
       names.push_back(n);
     }
-  const std::string old = target + ".old", undo = names.empty() ? "keep" : "back";
+  const std::string old = target + ".old";
   std::string carry, back;  // what stays: into the new copy first, back into the old on a failure
   for (const std::string& n : names) {
     const std::string in = "\"" + target + "\\" + n + "\"", out = "\"" + fresh + "\\" + n + "\"";
     carry += "if exist " + in + " move " + in + " " + out + " >nul || goto back\r\n";
     back += "if exist " + out + " if not exist " + in + " move " + out + " " + in + " >nul\r\n";
   }
-  return wait_for(pid) + "if exist \"" + old + "\" goto keep\r\n" + carry + "move \"" + target + "\" \"" + old + "\" >nul || goto " +
-         undo + "\r\nmove \"" + fresh + "\" \"" + target + "\" >nul || (move \"" + old + "\" \"" + target + "\" >nul & goto " + undo +
-         ")\r\nrd /s /q \"" + old + "\"\r\n" + (names.empty() ? "" : "goto keep\r\n:back\r\n" + back) + ":keep\r\n" + finish(restart);
+  // Never a silent skip (2026-11-28: a .old left behind made every later update do nothing while the game restarted as
+  // if updated): a .old still there, or a move that fails, takes the failure path, which leaves the reason beside the
+  // script for the next start (kUpdateFailedName). The game clears its own .old before writing this (clear_stale_old).
+  return wait_for(pid) + "if exist \"" + old + "\" goto back\r\n" + carry + "move \"" + target + "\" \"" + old +
+         "\" >nul || goto back\r\nmove \"" + fresh + "\" \"" + target + "\" >nul || (move \"" + old + "\" \"" + target +
+         "\" >nul & goto back)\r\nrd /s /q \"" + old + "\"\r\ngoto keep\r\n:back\r\n" + back +
+         "echo The update was not put in place: the old copy could not be moved aside or replaced.> \"%~dp0" + kUpdateFailedName +
+         "\"\r\n:keep\r\n" + finish(restart);
 }
 
 std::vector<std::string> posix_restart_command(unsigned long pid, const std::vector<std::string>& restart) {
@@ -562,7 +587,7 @@ bool extract_appimage(const std::string& file, const std::string& to, const std:
       done = true;
       break;
     }
-    if (w < 0) break;
+    if (w < 0 && errno != EINTR) break;  // a signal only interrupted the wait
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
   if (!done) {
@@ -573,7 +598,7 @@ bool extract_appimage(const std::string& file, const std::string& to, const std:
   if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
     return fail("the update could not be unpacked: the AppImage's --appimage-extract failed");
   const fs::path root = stage / "squashfs-root";
-  if (entry.empty() || !fs::exists(root / entry, ec))
+  if (entry.empty() || !fs::is_regular_file(root / entry, ec) || access((root / entry).c_str(), X_OK) != 0)
     return fail("the update could not be unpacked: it does not hold " + (entry.empty() ? std::string("the program") : entry));
   fs::rename(root, to, ec);
   if (ec) return fail("the unpacked update could not be moved into place (" + ec.message() + ")");

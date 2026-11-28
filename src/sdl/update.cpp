@@ -260,6 +260,12 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
   const fs::path target = update_target(src, kind, self, &marker);
   if (kind == InstallKind::kFolder)  // an earlier try stopped part way: its stayed entries back before its leftovers go
     for (const std::string& line : mend_stay(target.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
+  if (kind == InstallKind::kFolder) {  // a stale .old: the game's removed; anyone else's stops the update, said plainly
+    bool in_way = false;
+    for (const std::string& line : clear_stale_old(target.string(), marker, &in_way)) std::printf("rekit: update: %s\n", line.c_str());
+    if (in_way)
+      return r.words = target.string() + ".old is in the way and is not this game's: move it elsewhere, then the update can go on.", r;
+  }
   // The player's files first: nothing changes when they could not be copied.
   const std::vector<std::string> keep = src.keep_now ? src.keep_now() : src.keep;
   if (!keep.empty()) {
@@ -379,7 +385,18 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
   UpdateNote n;
   if (!take_update_note(user_folder, &n)) return {};
   const int got_there = compare_versions(n.to, version_number(src.recipe.tag));
-  if (got_there > 0) return n.to;  // still the older program: the update did not finish (not counted)
+  if (got_there > 0) {  // still the older program: the update did not finish (not counted); the helper's reason, logged
+    std::string error;
+    if (const std::string dir = update_dir(src.temp, src.recipe.key, &error); !dir.empty()) {
+      const fs::path why = fs::path(dir) / kUpdateFailedName;
+      std::string said = read_text(why);
+      while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) said.pop_back();
+      if (!said.empty()) std::printf("rekit: update: %s\n", said.c_str());
+      std::error_code ec;
+      fs::remove(why, ec);
+    }
+    return n.to;
+  }
   if (got_there == 0 && finished) *finished = n.from + " to " + n.to + (n.github ? " (github)" : " (mirror)");
   if (got_there != 0 || n.counts.empty() || kit_test_mode()) return {};
   std::string error;
@@ -406,11 +423,13 @@ struct StartUpdateCheck::State {
 StartUpdateCheck::StartUpdateCheck(UpdateSource src, std::string user_folder) : state_(std::make_shared<State>()) {
   if (const char* base = SDL_GetBasePath()) load_kit_settings(base, user_folder, nullptr);  // the game's menu may read them first
   if (const KitSettings ks = kit_settings(); !ks.catalogs.empty() && !src.allow_file) src.catalogs = ks.catalogs;
-  // A folder update that stopped part way (a crash between its steps): what stays with the copy, back in its folder.
-  if (const std::string self = self_path(); !self.empty() && !src.stay.empty()) {
+  // A folder update that stopped part way (a crash between its steps): what stays with the copy, back in its folder;
+  // then a stale .old it left, removed when it is the game's.
+  if (const std::string self = self_path(); !self.empty()) {
     const fs::path folder = src.target.empty() ? fs::path(self).parent_path() : fs::path(src.target);
     const std::string marker = src.marker.empty() ? fs::path(self).lexically_relative(folder).generic_string() : src.marker;
     for (const std::string& line : mend_stay(folder.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
+    for (const std::string& line : clear_stale_old(folder.string(), marker, nullptr)) std::printf("rekit: update: %s\n", line.c_str());
   }
   if (!src.usable() || user_folder.empty()) {
     state_->done = true;

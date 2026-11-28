@@ -417,6 +417,13 @@ for a folder install the path that marks the folder as the game's.
     that stopped between its steps is mended at the next start
     (`mend_stay`: an entry left in `<folder>.new` or `.old` moved back,
     and logged).
+  - A `<folder>.old` an earlier update left is removed at start and
+    before an update when it holds the game's marker
+    (`clear_stale_old`); anyone else's stays, and the update says it
+    can't go on while it is there. The Windows helper never skips: a
+    `.old` still there, or a move that fails, takes its failure path,
+    which leaves the reason (`rekit-update-failed.txt` beside it) for
+    the next start to log with its "did not finish" notice.
 
   The game then quits through `hooks.quit` (null pushes
   `SDL_EVENT_QUIT`).
