@@ -29,8 +29,10 @@ struct UpdateSource {
   std::function<std::vector<std::string>()> keep_now;
   // kFolder: entries directly in the program's folder that stay with the installed copy across an update (moved into
   // the new copy, never removed with the old; swap_in). "install": the original game's files beside the program (one
-  // location per game). Never in a release: one holding a name here is refused.
-  std::vector<std::string> stay = {"install"};
+  // location per game); "music" and "video": what media_dir puts beside it (a disc's music, the converted movies);
+  // the game-folder mark. A game adds its own (Revenge's REVENGE.CFG). Never in a release: one holding a name here is
+  // refused.
+  std::vector<std::string> stay = {"install", "music", "video", "rebuild-game-folder.txt"};
   std::vector<std::string> restart_args;  // the restarted program's arguments
   // --- For checks.
   std::string temp;          // the downloads' folder's parent; "": the system's temp folder

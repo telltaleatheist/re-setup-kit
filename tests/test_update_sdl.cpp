@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "check.h"
+#include "rekit/manifest.h"
 #include "rekit/sdl/update.h"
 #include "update_world.h"
 #if REKIT_HAVE_LIBARCHIVE
@@ -140,6 +141,8 @@ TEST(update_sdl_install_folder) {
           write_archive("zip", {{"Demo-v1.4.0/demo", "new"}, {"Demo-v1.4.0/data/b.txt", "b"}}));
   const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
   put(game / "demo", "old"), put(game / "data" / "a.txt", "a");
+  std::string werr;
+  EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &werr));
   w.src.target = game.string(), w.src.marker = "demo";
   std::string counts, error, file;
   bool github = false, cancelled = false;
@@ -152,7 +155,13 @@ TEST(update_sdl_install_folder) {
   EXPECT(!r.quit && r.words.find("is not this game's") != std::string::npos && read(game / "demo") == "old");
   EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
   fs::remove_all(w.root / "games" / "Demo.old");
-  EXPECT(rekit::sdl::download_update(w.src, c, dir, nullptr, &file, &github, &error, &cancelled));
+  // A stranger's file in the folder (a package unpacked flat into Downloads): refused, every file left where it was.
+  put(game / "taxes.pdf", "the player's");
+  r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
+  EXPECT(!r.quit && r.words.find("taxes.pdf") != std::string::npos && read(game / "taxes.pdf") == "the player's");
+  EXPECT(read(game / "demo") == "old" && read(game / "data" / "a.txt") == "a" && !fs::exists(w.root / "games" / "Demo.old"));
+  EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
+  fs::remove(game / "taxes.pdf");
   r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
   EXPECT(r.quit && read(game / "demo") == "new" && read(game / "data" / "b.txt") == "b" && !fs::exists(game / "data" / "a.txt"));
   EXPECT(r.backup.empty() && !fs::exists(fs::path(dir) / "unpacked"));
@@ -208,6 +217,27 @@ TEST(update_sdl_blocked_when_the_folder_is_read_only) {
   EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kDevelopment).find("release page") != std::string::npos);
 }
 #endif
+
+// Only a folder that is the game's is replaced whole (2026-11-28): one holding a file its record doesn't name, or with
+// no record, is refused before anything is downloaded. Ahead of both swaps (the Windows script and the rename here).
+TEST(update_sdl_blocked_on_a_folder_not_the_games) {
+  World w("notours", "Demo-{tag}.zip", "the new program");
+  const fs::path game = w.root / "Downloads";
+  put(game / "demo", "the program"), put(game / "data" / "a.txt", "a");
+  w.src.target = game.string(), w.src.marker = "demo";
+  std::string why = rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder);
+  EXPECT(why.find("no record") != std::string::npos);
+  std::string error;
+  EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &error));
+  EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).empty());
+  put(game / "install" / "mw3.zbd", "the original's"), put(game / "rekit-update-failed.txt", "why");  // stays; the kit's
+  put(game / "rebuild-game-folder.txt", "game=demo\n");
+  EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).empty());
+  put(game / "holiday" / "photo.jpg", "the player's");
+  why = rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder);
+  EXPECT(why.find("holiday/photo.jpg") != std::string::npos && why.find("release page") != std::string::npos);
+  EXPECT(read(game / "holiday" / "photo.jpg") == "the player's" && read(game / "demo") == "the program");
+}
 
 // A folder copy at a drive's top (E:\ on Windows, / here): nothing can move a drive aside, so no update is tried.
 TEST(update_sdl_blocked_at_a_drive_root) {

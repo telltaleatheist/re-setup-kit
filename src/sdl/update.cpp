@@ -244,6 +244,21 @@ std::string update_blocked(const UpdateSource& src, InstallKind kind) {
   if (!target.has_relative_path())  // a folder copy at a drive's top: a drive can't be moved aside (2026-11-28)
     return "This copy sits at the top of its drive (" + target.string() +
            "), so it can't update itself: move its files into a folder, or get the new version from its release page.";
+  if (kind == InstallKind::kFolder) {  // only a folder that is the game's is replaced whole
+    bool no_manifest = false;
+    const std::vector<std::string> other = foreign_files(target.string(), src.stay, 3, &no_manifest);
+    if (no_manifest)
+      return "This copy's folder (" + target.string() + ") has no record of the game's files, so it can't update itself: get the new "
+             "version from its release page.";
+    if (!other.empty()) {
+      std::string list;
+      for (const std::string& o : other) list += (list.empty() ? "" : ", ") + o;
+      std::printf("rekit: update: refused: %s holds files the game's record doesn't name: %s\n", target.string().c_str(), list.c_str());
+      return "This copy's folder (" + target.string() + ") also holds other files (" + list +
+             "), and an update replaces the whole folder, so it can't update itself: get the new version from its release "
+             "page, or move the game into a folder of its own.";
+    }
+  }
   if (!writable(target.parent_path()))
     return "This copy's folder (" + target.parent_path().string() +
            ") can't be changed by this user, so it can't update itself: get the new version from its release page.";

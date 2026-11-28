@@ -435,6 +435,20 @@ for a folder install the path that marks the folder as the game's.
   start-up check runs whatever the day and the checkbox say, and the
   prompt says so once: UPDATE NOW, RELEASE PAGE, NOT NOW (only OK when
   offline). The note is taken either way, so the next start says nothing.
+- **Only a folder that is the game's is replaced** (2026-11-28). A folder
+  update replaces the program's whole folder, so before anything is
+  downloaded (`update_blocked`, ahead of both the Windows script and the
+  rename) the kit lists the folder's files (`foreign_files`). It refuses,
+  with the release page offered, a folder with no `rebuild-files.sha256`,
+  or one holding a file the manifest doesn't name. A file is allowed
+  without being named when it is: under a `stay` entry; the manifest
+  itself; a top-level `rekit-*.txt`; the game-folder mark or the
+  launcher's `rebuild-game.txt`; or `.DS_Store`. Links are skipped (the
+  manifest leaves them out, and moving one loses nothing). The first few
+  strangers are named in the words and the log. Before this, a package
+  unpacked flat into Downloads would have had the whole of Downloads
+  moved aside and removed. `stay` defaults to `install`, `music`, `video`
+  and the mark; a game adds whatever else it keeps there.
 - **Checks:** tests/test_update.cpp (the logic), test_update_sdl.cpp and
   test_update_menu.cpp against `file:///` stand-ins signed with test keys
   (tests/update_world.h), with `REKIT_MENU_SHOTS=<dir>` saving the prompt

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <unistd.h>
 #endif
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "check.h"
+#include "rekit/manifest.h"
 #include "rekit/update.h"
 #if REKIT_HAVE_LIBARCHIVE
 #include "archive_maker.h"
@@ -279,6 +281,35 @@ TEST(update_appimage_extract) {
   EXPECT(!rekit::extract_appimage((dir / "Fails.AppImage").string(), (dir / "out4").string(), "usr/bin/demo", 20, &error) &&
          error.find("failed") != std::string::npos && !fs::exists(dir / "out4"));
 #endif
+  fs::remove_all(dir);
+}
+
+// Which files a folder update would take that are not the game's (2026-11-28): the record's names, what stays, the kit's
+// own files and the marks are the game's; anything else, at any depth, is not; links are never judged.
+TEST(update_foreign_files) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-foreign";
+  fs::remove_all(dir);
+  const fs::path g = dir / "Pirate's Moon";  // the apostrophe the family's names carry
+  bool none = false;
+  put(g / "demo", "p"), put(g / "lib" / "x.dll", "x");
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none).empty() && none);  // no record
+  std::string error;
+  EXPECT(rekit::write_manifest(g.string(), {}, nullptr, &error));
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none).empty() && !none);
+  put(g / "install" / "deep" / "a.zbd", "a"), put(g / "rekit-update-failed.txt", "r"), put(g / "rebuild-game-folder.txt", "m");
+  put(g / "rebuild-game.txt", "l"), put(g / "lib" / ".DS_Store", "d");
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none).empty());
+#if !defined(_WIN32)
+  std::error_code ec;
+  fs::create_directory_symlink(dir, g / "AppRun", ec);  // a link, even to a folder holding strangers: not judged
+  EXPECT(!ec && rekit::foreign_files(g.string(), {"install"}, 10, &none).empty());
+#endif
+  put(g / "lib" / "notes.txt", "n"), put(g / "rekit-mine.dat", "n"), put(g / "deeper" / "rekit-x.txt", "n");
+  std::vector<std::string> got = rekit::foreign_files(g.string(), {"install"}, 10, &none);
+  std::sort(got.begin(), got.end());
+  EXPECT(got == (std::vector<std::string>{"deeper/rekit-x.txt", "lib/notes.txt", "rekit-mine.dat"}));
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 2, &none).size() == 2);
+  EXPECT(rekit::foreign_files(g.string(), {}, 10, &none).size() == 4);  // install/ is judged when it doesn't stay
   fs::remove_all(dir);
 }
 

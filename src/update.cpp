@@ -26,6 +26,9 @@
 #include "json.h"
 #include "rekit/archive.h"
 #include "rekit/files.h"
+#include "rekit/manifest.h"
+#include "rekit/program_record.h"
+#include "rekit/game_folder.h"
 #include "rekit/original.h"
 
 namespace fs = std::filesystem;
@@ -269,6 +272,45 @@ std::vector<std::string> clear_stale_old(const std::string& target, const std::s
   said.push_back(old.string() + (ec ? " (left by an earlier update) could not be removed (" + ec.message() + ")"
                                     : " (left by an earlier update) removed"));
   return said;
+}
+
+std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest) {
+  std::vector<std::string> out;
+  *no_manifest = false;
+  std::error_code ec;
+  const fs::path root(folder);
+  std::ifstream f(root / kFilesManifest, std::ios::binary);
+  std::vector<ManifestEntry> entries;
+  if (!f || !parse_manifest(std::string(std::istreambuf_iterator<char>(f), {}), &entries) || entries.empty()) {
+    *no_manifest = true;
+    return out;
+  }
+  std::vector<std::string> named;
+  for (const ManifestEntry& e : entries) named.push_back(e.path);
+  std::sort(named.begin(), named.end());
+  for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::none, ec);
+       !ec && it != fs::recursive_directory_iterator() && out.size() < most; it.increment(ec)) {
+    const fs::path rel = it->path().lexically_relative(root);
+    const std::string top = rel.begin()->string(), path = rel.generic_string();
+    if (std::find(stay.begin(), stay.end(), top) != stay.end()) {  // what stays with the copy: not looked inside
+      if (it->is_directory(ec) && !it->is_symlink(ec)) it.disable_recursion_pending();
+      continue;
+    }
+    // A link is never followed and never judged: the manifest leaves links out (an AppImage's AppRun, a library's
+    // .so names), and moving one aside loses nothing.
+    if (it->is_symlink(ec)) {
+      it.disable_recursion_pending();
+      continue;
+    }
+    if (it->is_directory(ec)) continue;
+    const std::string name = rel.filename().string();
+    if (name == ".DS_Store" || path == kFilesManifest) continue;
+    if (!rel.has_parent_path() &&
+        ((name.rfind("rekit-", 0) == 0 && rel.extension() == ".txt") || name == kGameFolderMark || name == kInstalledMark))
+      continue;
+    if (!std::binary_search(named.begin(), named.end(), path)) out.push_back(path);
+  }
+  return out;
 }
 
 bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error,
