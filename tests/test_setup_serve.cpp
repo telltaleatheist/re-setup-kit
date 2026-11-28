@@ -341,5 +341,6 @@ TEST(setup_served_shared_copy) {
   const Served s = ask(g, {"--shared", "--folder", folder.string()}, (home / "user").string());
   EXPECT(s.r.exit == rekit::kSetupReady && s.last.ok && fs::equivalent(s.last.where, folder / "install", ec) && s.r.install_dir == s.last.where);
   EXPECT(!s.steps.empty() && s.steps[0].stage == "Copying the game files" && installs == 0);
+  EXPECT(!s.last.in_place);  // a shared copy is the game's own copy, never a player's read in place
   EXPECT(rekit::read_source_record((folder / "install").string()) == src && fs::exists(folder / rekit::kGameFolderMark));
 }
