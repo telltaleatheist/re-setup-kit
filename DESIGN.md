@@ -477,14 +477,19 @@ family folder, with the launcher at its root.
 
 Game folder names, the same everywhere (the launcher's `game_folder_in` names):
 "MechWarrior 3", "Pirate's Moon", "MechWarrior 1 Remake", "MechWarrior 1
-Rebuild", "Inception Rebuild", "Inception Remake", "Revenge Rebuild". The mw1
-lead confirms their three.
+Rebuild", "Inception Rebuild", "Revenge Rebuild". "Pirate's Moon" has an
+apostrophe: every Setup `[Code]` string, batch script and shell command quotes
+it, and each piece that builds these paths has a test with that name.
 
 - The program sits directly in L, beside `install/`, for every kind, including
   a copy the launcher installs. So a copy installed either way is the same copy.
 - L carries the game's mark, `rebuild-game-folder.txt` (`game=<key>`). The
   Setup writes it from `[Code]`, a game writes it on its first run, and the
   launcher writes it when it installs a game. No release ships it.
+- `/Applications/BattleTech` (or any root) already holding other games'
+  folders is simply the family root: a game folder inside it is made and marked
+  beside them. Only a game folder by this game's name that holds something and
+  is not marked is refused.
 - A game never loads code from `install/`. In an all-users install, `install/`
   can be written by every user: it is made with `[Dirs] Name:
   "{app}\install"; Permissions: users-modify`.
@@ -497,12 +502,17 @@ Checked in order:
    L. On a Mac, the folder holding the .app.
 2. **By kind:**
    - **A Setup copy:** its folder (`{app}`).
-   - **A zip, tarball or unpacked AppImage:** its own folder. The package's top
-     folder is named for the game.
+   - **A zip, tarball or unpacked AppImage:** its own folder, only when that
+     folder is marked, is named for the game, or holds nothing but the package's
+     own files (those its `rebuild-files.sha256` names) plus `install/`.
+     Otherwise (unpacked flat onto the Desktop) it goes to step 3, logged. The
+     package's top folder is named for the game.
    - **A Mac app inside a folder named for the game:** that folder.
    - **An AppImage, wherever it is:** `<family root>/<Game>`. A moved or
      replaced AppImage keeps its files.
-   - **A Mac app loose in /Applications:** the move below.
+   - **A Mac app, or its game folder, directly in /Applications or
+     ~/Applications:** the first-run move below. Anywhere else is the player's
+     pick and stays: the folder holding the app.
 3. **When L can't be written:** the user folder's `install/`, as before,
    logged. A game never fails to set up because of where it was put.
 
@@ -532,16 +542,24 @@ launcher's install question, `game_location`, and the finds of an existing copy
 (the launcher's link and the mark rule look in the recorded root as well as the
 platform default). With no record, the platform default.
 
-**Written** by every install that places a game: a Setup (after install), the
-launcher, and a game's first run in a new place. An install to the default
-writes it too, so the first install pins it. The last explicit pick wins.
+**Written** only by a placement:
+- a Setup, after it installs;
+- the launcher;
+- an explicit pick in a game's own setup or files screen;
+- a Mac first-run move into `<root>/<Game>`.
+
+An install to the default writes it too, so the first install pins it, and the
+last explicit pick wins. A zip, tarball, AppImage or Mac app that is simply run
+writes it only when its game folder's parent is already the recorded root, the
+platform default root, or a folder named BattleTech. A zip run from Downloads
+never makes Downloads the family default. A copy run from a read-only or
+translocated place (the dmg, a quarantined app) never writes it.
 
 **A pick** follows `game_folder_in(pick, key, name)`: the pick itself when it is
 missing, empty or already this game's; else `<pick>/<Game>`. The root recorded
 is the parent of the resulting game folder. Picking `D:\Games` gives
 `D:\Games\MechWarrior 3` and `root=D:\Games`, so the next game defaults to
-`D:\Games\<its name>`. On a Mac, wherever the player drags the folder is
-followed, and the game records its parent on its first run.
+`D:\Games\<its name>`.
 
 **Edge cases:**
 - A recorded root that is gone or can't be written: the platform default,
@@ -554,8 +572,19 @@ followed, and the game records its parent on its first run.
 ### Updates keep L's files
 
 `UpdateSource::stay` defaults to `{"install", "rebuild-game-folder.txt"}`. A
-folder update moves both into the new copy before the old one goes aside (the
-Updates section). A launcher-installed copy is updated by the launcher through
+game that keeps more in L adds its own names (Revenge's `REVENGE.CFG`). A folder
+update moves them into the new copy before the old one goes aside (the Updates
+section).
+
+**A folder update only replaces a folder that is the game's.** Today the kit
+checks nothing in it. `update_target` takes the program's folder (kFolder),
+`swap_in` and `windows_folder_script` replace it whole, and only a leftover
+`.new` or `.old` is judged by the marker. So a package unpacked flat into a
+folder holding other things (Downloads, the Desktop) would have that whole
+folder moved aside. From this kit on, the update refuses, with a plain message,
+a folder holding a file that its `rebuild-files.sha256` does not name and that
+is not under a `stay` entry or one of the kit's own files
+(`rekit-*.txt`, `.DS_Store`). It never moves such a folder aside. A launcher-installed copy is updated by the launcher through
 `swap_in` with the same list, plus what the launcher keeps there.
 
 **One copy, one updater**, decided by the copy's kind:
@@ -567,7 +596,21 @@ Updates section). A launcher-installed copy is updated by the launcher through
 
 ### Existing installs (moved over correctly)
 
-- **An interactive Setup over an older one:** `UsePreviousAppDir=no`.
+A player's own pick is never moved. Only a copy in an **old default place**
+moves into the family folder. The old defaults:
+
+| Game | Old Setup default |
+|---|---|
+| MechWarrior 3 (combined, and alone through 1.8.2) | `{autopf}\MechWarrior 3 Rebuild` |
+| Pirate's Moon | `{autopf}\Pirate's Moon Rebuild` |
+| MechWarrior 1 Remake | `{autopf}\MechWarrior 1 Remake` |
+| MW1 Rebuild, Inception, Revenge | each game's own (the mw1 lead lists them) |
+| Mac, every game | an app loose in /Applications |
+
+- **An interactive Setup over an older one:** `UsePreviousAppDir=no`, and
+  `DefaultDir` returns the previous InstallLocation when it is not an old
+  default (the player can still change it on the folder page). An old-default
+  copy is moved:
   1. It installs into the family folder, with one registration following.
   2. The old copy's program files are removed from the old folder. Only the
      files in the old install's own record are removed: its uninstaller, or its
@@ -580,11 +623,19 @@ Updates section). A launcher-installed copy is updated by the launcher through
   `WizardSilent` and no `/DIR` was given (`GetPreviousData`, or the registry).
   - Proof: an old kit runs the new Setup silently. One record, the old path
     runs the new version, and the next update moves it.
-- **This kit's Setup update** passes `/DIR=<family path>` and restarts from the
-  registered InstallLocation, not the old path. So such a copy moves at its next
-  update.
-- **A Mac app loose in /Applications:** this kit's in-game update moves it into
-  `<root>/<Game>/`, once.
+- **This kit's Setup update** passes `/DIR=<family path>` only for an
+  old-default copy, and otherwise passes the registered InstallLocation. It
+  restarts from the registered InstallLocation, not the old path. So an
+  old-default copy moves at its next update.
+- **The Mac dmg** never contains a "BattleTech" folder. Dragging one onto
+  /Applications where one exists makes Finder offer Replace, which would delete
+  the other games. It ships the `<Game>` folder (the .app and nothing else) and
+  an Applications link, so a drag gives `/Applications/<Game>/`.
+- **A Mac game folder or app directly in /Applications or ~/Applications**
+  (every Mac install so far, and a fresh drag from the dmg): the first run of
+  this kit's game, or its in-game update, moves it into `<root>/<Game>/`, once,
+  and records the root. Not from a read-only or translocated path (run from the
+  dmg, or quarantined). Anywhere else is the player's pick and stays.
   1. It makes and marks the folder, refusing one by that name that holds
      anything and is not marked.
   2. It swaps the update in.
@@ -596,15 +647,28 @@ Updates section). A launcher-installed copy is updated by the launcher through
 - **Zip and tarball copies** stay where they are: their folder is their L.
 - **The original's files in the user folder's `install/`** (every copy so far):
   read there through the fallback, then moved once into `L/install` on the
-  first start of the new version. On the same disk it is a rename; across disks
-  a copy, a check, then a removal. Only a folder that is the game's (its
-  manifest or mark), and never a re-download.
+  first start of the new version.
+  - It moves only when the game owns that folder (its manifest or mark): never
+    a player's own copy, and never a re-download.
+  - On the same disk it is a rename. Across disks, free space is checked first:
+    if it is short, the files are read where they are and that is logged.
+    Otherwise a copy, a check, then a removal; never half moved.
+  - The move also repoints what names the folder: the game's own record (MW3
+    `mw3.cfg` `install=`, a kit game's setup record) and the launcher's. The
+    launcher re-reads the game's `--status` `where` at its next look and saves
+    that. It never keeps pointing at the old folder.
 
 ### A player's own copy is read where it is
 
 A found installed copy is used where it is, at once, on a first start; CHANGE
 stays in the menu. Only a disc, an image or a download is copied, into
 `L/install`.
+
+**Read in place means never written.** A game never writes into a player's own
+copy that it reads in place: no saves, no settings, no temp files. An original
+that saved into its own folder is redirected to the user folder. If the copy
+becomes read-only or goes away, the files screen opens. Each game's port is
+checked against this rule.
 
 The launcher contract: `--setup --look <pick>` answers `in_place: true` with
 `where` set to the player's folder for an installed copy. The launcher sets it
