@@ -134,7 +134,8 @@ TEST(setup_is_served_without_a_screen) {
   put(fs::path(tmp("copy")) / "DEMO.EXE", "x");
   put(fs::path(tmp("other")) / "demo.dat", "NOPE");
   EXPECT(!rekit::sdl::serves_setup({}) && !rekit::sdl::serves_setup({"x"}) && !rekit::sdl::serves_setup({"--write-dir", "x"}) &&
-         !rekit::sdl::serves_setup({"--windowed"}) && !rekit::sdl::serves_setup({"--with", "a=b"}));  // the screen's
+         !rekit::sdl::serves_setup({"--windowed"}) && !rekit::sdl::serves_setup({"--with", "a=b"}) &&
+         !rekit::sdl::serves_setup({"--then-play"}));  // the screen's (--then-play: the in-game menu's CHANGE)
   EXPECT(rekit::sdl::serves_setup({"--describe"}) && rekit::sdl::serves_setup({"--search"}) && rekit::sdl::serves_setup({"--install", "x"}));
   // A verb this kit does not know (a later launcher's), or a known one without its pick: answered, never the screen
   // or the game (every release before 2026-11-28 started the game on --shared).

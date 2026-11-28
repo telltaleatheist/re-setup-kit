@@ -134,8 +134,8 @@ Each game program answers:
   on `--setup --shared`. From now on any other `--setup --<verb>` (one this
   kit does not know, or a known one missing its pick) is answered done, not
   ok, "not a setup this game answers", exit 2, never the screen or the game;
-  only no word or a start option first (`kPlayOptions`' and `--with`) opens
-  the screen. The game saves the returned `install_dir` as after its setup screen.
+  only no word, a start option (`kPlayOptions`' and `--with`) or
+  `--then-play` (the in-game menu's CHANGE) first opens the screen. The game saves the returned `install_dir` as after its setup screen.
 - For a launcher that starts and sets up every game this way (2026-11-25), each
   optional and left out when a game has nothing to say:
   - the status's `notes` (sentences for the player before playing), `user`
