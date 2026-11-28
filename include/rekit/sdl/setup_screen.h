@@ -157,6 +157,9 @@ struct Game {
   // in place), else, after one question in the small window, downloaded from the catalog and installed into that
   // game's own folder; a failure or NOT NOW opens WHAT <GAME> NEEDS, a row each, PLAY only when all are found.
   std::vector<Need> needs;
+  // The game the needs are for, in the question and WHAT <GAME> NEEDS ("MechWarrior 1 Remake", when `title` names the
+  // files the window sets up: "MechWarrior (1989)"); "": `title`.
+  std::string needed_by;
   // GET THEM FROM THE LAUNCHER under the rows: true when a launcher was started (the setup then ends cancelled, with
   // SetupResult::to_launcher). Null: not offered.
   std::function<bool()> open_launcher;

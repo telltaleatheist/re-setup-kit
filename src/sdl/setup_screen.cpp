@@ -343,6 +343,7 @@ void Screen::layout() {
   say("header %s", t_.header.empty() ? upper(g_.title) : t_.header);
   say("status %s", status_.empty() ? "(none)" : status_);
   if (screen_ == kFiles && !small_ && !o_.notice.empty()) say("notice %s", o_.notice);
+  if (screen_ == kNeedAsk && small_ && !needs_asked_ && !work_) say("question %s", needs_question());
   if (screen_ == kNeeds && !small_)
     for (size_t i = 0; i < rows_.size(); ++i)
       say("row %s", g_.needs[i].title + ": " + (rows_[i].where.empty() ? "missing, " + rows_[i].why : "found at " + rows_[i].where));
@@ -1051,11 +1052,11 @@ std::string Screen::needs_question() const {
     if (rows_[i].where.empty() && !rows_[i].sources.empty()) names.push_back(g_.needs[i].title + "'s");
   std::string list = names.empty() ? std::string() : names.front();
   for (size_t k = 1; k < names.size(); ++k) list += (k + 1 == names.size() ? " and " : ", ") + names[k];
-  return g_.title + " also needs " + list + " game files. Download them?";
+  return (g_.needed_by.empty() ? g_.title : g_.needed_by) + " also needs " + list + " game files. Download them?";
 }
 
 void Screen::draw_needs() {
-  title_.draw(ren_, title_.fit("WHAT " + upper(g_.title) + " NEEDS", 22, kCw), 22, t_.accent, kCx, 104, -1);
+  title_.draw(ren_, title_.fit("WHAT " + upper(g_.needed_by.empty() ? g_.title : g_.needed_by) + " NEEDS", 22, kCw), 22, t_.accent, kCx, 104, -1);
   panel(124, 58, upper(g_.title).c_str());
   body_.draw(ren_, body_.fit("Found: " + result_.install_dir, 14, kCw - 32), 14, t_.good, kCx + 16, 160, -1);
   int y = 194;

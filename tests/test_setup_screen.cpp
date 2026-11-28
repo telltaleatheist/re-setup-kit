@@ -1055,6 +1055,7 @@ TEST(setup_screen_needs_other_games_files) {
     if (std::string(c.name) == "file") env.set("REKIT_SETUP_PICKER", "path:" + (fs::path(served) / "b.zip").string());
     Game g = demo(run);
     g.original_catalogs = {"file://" + fs::path(cat).generic_string()}, g.catalog_keys = {test_keys::public_key(1)};
+    g.needed_by = "Demo Remake";
     int installs = 0;
     for (int i = 0; i < 2; ++i) {
       rekit::sdl::Need n;
@@ -1085,6 +1086,7 @@ TEST(setup_screen_needs_other_games_files) {
     EXPECT(run.has("window small"));
     if (c.steps != "later") {
       EXPECT(run.has("screen needs-ask: NOT NOW, DOWNLOAD") && run.has("work: GETTING NEED A'S GAME FILES"));
+      EXPECT(run.has("question Demo Remake also needs Need A's and Need B's game files. Download them?"));
       EXPECT(read(la / "data.bin") == a && read(la.parent_path() / rekit::kGameFolderMark).find("game=needa\n") != std::string::npos);
       EXPECT(recorded_clean(la.string()) && rekit::read_source_record(la.string()) == h(a));
       EXPECT(rekit::need_users(la.string()) == std::vector<std::string>({"demo"}));
