@@ -276,7 +276,8 @@ source.
     come from one run. Hashes and sizes are not game material.
     - The list is what each game's install of the source holds, at the same
       paths: the zip's files, with the one top folder they all share left
-      out. `tools/source_files.py --check <list> <install>` on a fresh
+      out, or (`--program BTECH.EXE`) those under the folder holding the
+      game's program, less what the installs never take (`--leave-out`). `tools/source_files.py --check <list> <install>` on a fresh
       install made by each game confirms it; a game whose install lays the
       files out otherwise never matches and always downloads.
     - Every listed file is copied, hashed as it is written, and its size and
