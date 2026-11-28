@@ -149,6 +149,7 @@ class Screen {
   void finish_needs();
   void draw_needs();
   std::string needs_question() const;
+  int row_y(size_t row) const;  // WHAT <GAME> NEEDS: a row's top (a found row is short, a missing one has its buttons)
   void ask_catalog();
   void offer_download();
   void drop_download();
@@ -322,7 +323,7 @@ void Screen::layout() {
         screen_ = kNeeds, name = "needs";
         for (size_t i = 0; i < rows_.size(); ++i) {
           if (!rows_[i].where.empty()) continue;
-          const int y = 194 + static_cast<int>(i) * 114 + 60, id = kNeedRow + static_cast<int>(i) * 8;
+          const int y = row_y(i) + 60, id = kNeedRow + static_cast<int>(i) * 8;
           int x = kCx + 16;
           if (!g_.original_catalogs.empty()) add(id + kRowGet, {x, y, 120, 34}, rows_[i].tried ? "RETRY" : "DOWNLOAD"), x += 130;
           add(id + kRowSearch, {x, y, 150, 34}, "SEARCH AGAIN"), x += 160;
@@ -1061,14 +1062,20 @@ void Screen::draw_needs() {
   title_.draw(ren_, title_.fit("WHAT " + upper(g_.needed_by.empty() ? g_.title : g_.needed_by) + " NEEDS", 22, kCw), 22, t_.accent, kCx, 104, -1);
   panel(124, 58, upper(g_.title).c_str());
   body_.draw(ren_, body_.fit("Found: " + result_.install_dir, 14, kCw - 32), 14, t_.good, kCx + 16, 160, -1);
-  int y = 194;
-  for (size_t i = 0; i < rows_.size(); ++i, y += 114) {
-    panel(y, 104, upper(g_.needs[i].title).c_str());
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    const int y = row_y(i);
     const bool ok = !rows_[i].where.empty();
+    panel(y, ok ? 58 : 104, upper(g_.needs[i].title).c_str());
     body_.draw(ren_, body_.fit(ok ? "Found: " + rows_[i].where : "Missing: " + rows_[i].why, 14, kCw - 32), 14, ok ? t_.good : t_.bad,
                kCx + 16, y + 42, -1);
   }
-  if (!status_.empty()) body_.draw_wrapped(ren_, status_, 14, status_good_ ? t_.good : t_.bad, kCx, y + 2, kCw - 160, -1);
+  if (!status_.empty()) body_.draw_wrapped(ren_, status_, 14, status_good_ ? t_.good : t_.bad, kCx, row_y(rows_.size()) + 2, kCw - 160, -1);
+}
+
+int Screen::row_y(size_t row) const {
+  int y = 194;
+  for (size_t i = 0; i < row && i < rows_.size(); ++i) y += rows_[i].where.empty() ? 114 : 68;
+  return y;
 }
 
 void Screen::size_window() {
@@ -1494,7 +1501,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   if (!preview_.empty()) {
     preview(preview_);
   } else if (needs_on_) {
-    layout();
+    // start_needs laid out its screen already
   } else if (!o_.look_first.empty()) {
     layout();
     look_at(o_.look_first);
