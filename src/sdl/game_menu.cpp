@@ -19,6 +19,7 @@
 #include "rekit/manifest.h"
 #include "rekit/original.h"
 #include "rekit/program_record.h"
+#include "rekit/sdl/child.h"
 #include "rekit/sdl/setup_original.h"
 #include "setup_text.h"
 
@@ -1587,8 +1588,24 @@ bool relaunch_for_setup(const std::vector<std::string>& args) {
   const std::string in = setup_working_folder(self);
   if (!in.empty()) SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, in.c_str());
 #endif
+  // The game's own environment, and this process's id for the setup to wait on (run_setup): this game closes only
+  // after it has started the setup, still working in and holding files in the game folder the setup may replace.
+  SDL_Environment* env = SDL_CreateEnvironment(false);
+  if (char** vars = env ? SDL_GetEnvironmentVariables(SDL_GetEnvironment()) : nullptr) {
+    for (char** v = vars; *v; ++v) {
+      const std::string kv = *v;
+      const size_t eq = kv.find('=', 1);  // Windows keeps "=C:=..." entries: their name starts with '='
+      if (eq != std::string::npos) SDL_SetEnvironmentVariable(env, kv.substr(0, eq).c_str(), kv.c_str() + eq + 1, true);
+    }
+    SDL_free(vars);
+  }
+  if (env) {
+    SDL_SetEnvironmentVariable(env, "REKIT_SETUP_AFTER", std::to_string(this_process_id()).c_str(), true);
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+  }
   SDL_Process* p = SDL_CreateProcessWithProperties(props);
   SDL_DestroyProperties(props);
+  if (env) SDL_DestroyEnvironment(env);
   if (!p) return false;
   SDL_DestroyProcess(p);  // not waited for: it outlives this program
   return true;

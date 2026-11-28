@@ -15,6 +15,7 @@
 #include "rekit/manifest.h"
 #include "rekit/original.h"
 #include "rekit/sdl/theme.h"
+#include "rekit/sdl/child.h"
 #include "rekit/sdl/game_menu.h"
 #include "rekit/settings.h"
 
@@ -994,4 +995,25 @@ TEST(game_menu_setup_works_in_the_programs_folder) {
   EXPECT(setup_working_folder("E:/x/chr.exe") == "E:/x");
   EXPECT(setup_working_folder("D:\\chr.exe") == "D:\\");
 #endif
+}
+
+// CHANGE's setup waits for the game that started it (run_setup, REKIT_SETUP_AFTER): a process still running is waited
+// for until the time is up; one that has ended (or never was) is not.
+TEST(game_menu_setup_waits_for_the_game_to_end) {
+  using rekit::sdl::wait_for_process_end;
+  EXPECT(!wait_for_process_end(rekit::sdl::this_process_id(), 50));
+#if defined(_WIN32)
+  const char* args[] = {"cmd.exe", "/c", "exit", "0", nullptr};
+#else
+  const char* args[] = {"/bin/sh", "-c", "exit 0", nullptr};
+#endif
+  SDL_Process* p = SDL_CreateProcess(args, false);
+  EXPECT(p != nullptr);
+  if (!p) return;
+  const unsigned long pid = static_cast<unsigned long>(SDL_GetNumberProperty(SDL_GetProcessProperties(p), SDL_PROP_PROCESS_PID_NUMBER, 0));
+  int code = -1;
+  EXPECT(SDL_WaitProcess(p, true, &code));
+  SDL_DestroyProcess(p);
+  EXPECT(pid != 0);
+  EXPECT(wait_for_process_end(pid, 2000));
 }

@@ -8,6 +8,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <unistd.h>
 #endif
 
 namespace rekit::sdl {
@@ -34,6 +38,31 @@ size_t read_child(SDL_IOStream* io, void* buf, size_t n) {
     if (got > 0 || !io || SDL_GetIOStatus(io) != SDL_IO_STATUS_NOT_READY) return got;
     SDL_Delay(10);
   }
+}
+
+unsigned long this_process_id() {
+#if defined(_WIN32)
+  return GetCurrentProcessId();
+#else
+  return static_cast<unsigned long>(getpid());
+#endif
+}
+
+bool wait_for_process_end(unsigned long pid, unsigned timeout_ms) {
+#if defined(_WIN32)
+  HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+  if (!h) return true;  // gone already
+  const DWORD r = WaitForSingleObject(h, timeout_ms);
+  CloseHandle(h);
+  return r == WAIT_OBJECT_0;
+#else
+  const Uint64 until = SDL_GetTicks() + timeout_ms;
+  for (;;) {
+    if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) return true;
+    if (SDL_GetTicks() >= until) return false;
+    SDL_Delay(20);
+  }
+#endif
 }
 
 }  // namespace rekit::sdl

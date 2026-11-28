@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -14,6 +15,7 @@
 
 #include "rekit/archive.h"
 #include "rekit/game_folder.h"
+#include "rekit/sdl/child.h"
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_original.h"
 #include "setup_ops.h"
@@ -1115,6 +1117,20 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
 
 SetupResult run_setup(const Game& game, const Theme& theme, const SetupOptions& options) {
   SetupResult r;
+  // CHANGE's setup (relaunch_for_setup): the game that started it closes first, so its working folder and the files it
+  // holds open in the game folder are let go before anything there is replaced (Windows won't swap a folder in use).
+  if (const char* after = SDL_getenv("REKIT_SETUP_AFTER"); after && *after) {
+    const unsigned long pid = std::strtoul(after, nullptr, 10);
+    SDL_unsetenv_unsafe("REKIT_SETUP_AFTER");
+    if (pid != 0 && pid != this_process_id()) {
+      const Uint64 from = SDL_GetTicks();
+      const bool ended = wait_for_process_end(pid, 15000);
+      const std::string line = ended ? "the game that started it closed (" + std::to_string(SDL_GetTicks() - from) + " ms)"
+                                     : std::string("the game that started it still runs after 15 s: going on");
+      if (options.log) options.log(line);
+      else std::printf("%s%s\n", options.log_prefix.c_str(), line.c_str());
+    }
+  }
   load_kit_settings(options.program_dir.empty() ? std::string(SDL_GetBasePath() ? SDL_GetBasePath() : "") : options.program_dir,
                     options.user_folder, nullptr);  // the download limits (rekit/settings.h)
   // Hidden, with video not started and no driver asked for: SDL's dummy driver (a window and the software renderer

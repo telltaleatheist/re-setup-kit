@@ -16,4 +16,12 @@ SDL_Process* start_child(const char* const* args);
 // for the end once froze an importer's progress bar until it was done, and its CANCEL did nothing.
 size_t read_child(SDL_IOStream* io, void* buf, size_t n);
 
+// This process's id, as wait_for_process_end takes it.
+unsigned long this_process_id();
+
+// Waits until process `pid` has ended, at most `timeout_ms`: true when it has (or no such process runs), false when it
+// still runs after the wait. (On POSIX, a child of this process that ended but was not waited for still counts as
+// running.)
+bool wait_for_process_end(unsigned long pid, unsigned timeout_ms);
+
 }  // namespace rekit::sdl
