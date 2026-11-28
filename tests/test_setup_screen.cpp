@@ -27,6 +27,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/needs.h"
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_screen.h"
 #include "rekit/sdl/setup_original.h"
@@ -61,6 +62,29 @@ struct Env {
   }
   ~Env() {
     for (const std::string& n : names) SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), n.c_str());
+  }
+};
+
+// The process environment for one test (the kit's core reads it with std::getenv), put back after.
+struct ProcessEnv {
+  std::vector<std::pair<std::string, std::string>> was;
+  std::vector<std::string> unset;
+  static void raw(const std::string& n, const char* v) {
+#if defined(_WIN32)
+    _putenv_s(n.c_str(), v ? v : "");
+#else
+    if (v) setenv(n.c_str(), v, 1);
+    else unsetenv(n.c_str());
+#endif
+  }
+  void set(const char* name, const std::string& value) {
+    if (const char* v = std::getenv(name)) was.push_back({name, v});
+    else unset.push_back(name);
+    raw(name, value.c_str());
+  }
+  ~ProcessEnv() {
+    for (const auto& [n, v] : was) raw(n, v.c_str());
+    for (const std::string& n : unset) raw(n, nullptr);
   }
 };
 
@@ -920,19 +944,6 @@ TEST(setup_original_download_resumes_after_a_dropped_connection) {
 // no download; a damaged one is passed over for the download, whose install records the source; a recipe without the
 // list always downloads and records nothing.
 TEST(setup_screen_shares_another_games_original_files) {
-  struct ProcessEnv {  // the kit's core reads the process environment (std::getenv)
-    std::vector<std::pair<std::string, std::string>> was;
-    std::vector<std::string> unset;
-    void set(const char* name, const std::string& value) {
-      if (const char* v = std::getenv(name)) was.push_back({name, v});
-      else unset.push_back(name);
-      setenv(name, value.c_str(), 1);
-    }
-    ~ProcessEnv() {
-      for (const auto& [n, v] : was) setenv(n.c_str(), v.c_str(), 1);
-      for (const std::string& n : unset) unsetenv(n.c_str());
-    }
-  };
   const std::string disk = "a disk", sum = rekit::sha256_hex(reinterpret_cast<const uint8_t*>(disk.data()), disk.size());
   const std::string served = tmp("share-served");
   put(fs::path(served) / "demo.adf", disk);
@@ -984,5 +995,130 @@ TEST(setup_screen_shares_another_games_original_files) {
     }
     EXPECT(read(other / "install" / "demo.dat") == (c == 1 ? "DEMO v3" : "DEMO v2"));  // the other game's never written
     if (r.exit != rekit::kSetupReady || c == 1) run.dump();
+  }
+}
+
+// Other games a game needs (DESIGN.md, Other games a game needs): found ones read in place with no window at all;
+// missing ones asked once in the small window, downloaded and installed into that game's own family folder (marked,
+// recorded, its users named, the download deleted) and found there the next time; NOT NOW and a failed download open
+// the rows (RETRY first, PLAY waiting); a picked folder is read in place, a picked file installed.
+TEST(setup_screen_needs_other_games_files) {
+  auto h = [](const std::string& s) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+  const std::string served = tmp("needs-served"), a = "files of A", b = "files of B";
+  put(fs::path(served) / "a.zip", a), put(fs::path(served) / "b.zip", b);
+  const auto entry = [&](const char* key, const char* file, const std::string& bytes, bool bad) {
+    return "{\"key\": \"" + std::string(key) + "\", \"name\": \"" + key + "\", \"original\": [{\"url\": \"file://" +
+           (fs::path(served) / file).generic_string() + "\", \"sha256\": \"" + (bad ? std::string(64, 'a') : h(bytes)) +
+           "\", \"size\": " + std::to_string(bytes.size()) + ", \"name\": \"" + file + "\", \"note\": \"the Internet Archive\"}]}";
+  };
+  const std::string own = a_copy("needs-own");
+  struct Case {
+    const char* name;
+    bool found;        // both found by the game's own find
+    bool bad_b;        // B's catalog sum wrong: its download fails
+    std::string steps; // REKIT_SETUP_NEEDS
+    bool ready;
+  };
+  const std::vector<Case> cases = {
+      {"found", true, false, "", true},
+      {"download", false, false, "download", true},
+      {"later", false, false, "later", false},
+      {"retry", false, true, "download,row1:get,play", false},  // PLAY pressed with B missing: nothing
+      {"folder", false, true, "download,row1:folder,play", true},
+      {"file", false, true, "download,row1:file", true},
+  };
+  for (const Case& c : cases) {
+    std::printf("  %s\n", c.name);
+    const fs::path home = tmp(std::string("needs-home-") + c.name);
+    std::error_code ec;
+    fs::remove_all(home, ec);
+    fs::create_directories(home / "Applications");
+    ProcessEnv penv;
+    penv.set("HOME", home.string());
+    penv.set("XDG_DATA_HOME", (home / "share").string());
+    penv.set("APPDATA", (home / "Roaming").string());
+    penv.set("LOCALAPPDATA", (home / "Local").string());
+    penv.set("REKIT_APPLICATIONS", (home / "Applications").string());
+    penv.set("RE_KIT_TEST", "1");
+    const std::string text = "{\"revision\": 4, \"games\": [" + entry("needa", "a.zip", a, false) + ", " + entry("needb", "b.zip", b, c.bad_b) + "]}";
+    const std::string cat = (home / "catalog.json").string();
+    put(cat, text);
+    put(cat + ".sig", test_keys::sign(text, 1));
+    const fs::path mine_a = home / "mine-a", mine_b = home / "mine-b";
+    put(mine_a / "data.bin", a), put(mine_b / "data.bin", b);
+    Run run;
+    Env env;
+    env.set("REKIT_SETUP_ALLOW_FILE", "1");
+    env.set("REKIT_SETUP_FRAMES", "40");
+    if (!c.steps.empty()) env.set("REKIT_SETUP_NEEDS", c.steps);
+    if (std::string(c.name) == "folder") env.set("REKIT_SETUP_PICKER", "path:" + mine_b.string());
+    if (std::string(c.name) == "file") env.set("REKIT_SETUP_PICKER", "path:" + (fs::path(served) / "b.zip").string());
+    Game g = demo(run);
+    g.original_catalogs = {"file://" + fs::path(cat).generic_string()}, g.catalog_keys = {test_keys::public_key(1)};
+    int installs = 0;
+    for (int i = 0; i < 2; ++i) {
+      rekit::sdl::Need n;
+      n.key = i ? "needb" : "needa", n.title = i ? "Need B" : "Need A", n.folder_name = n.title, n.folder_key = n.key, n.user_folder_name = n.title;
+      const std::string found = c.found ? (i ? mine_b : mine_a).string() : std::string();
+      n.find = [found] { return found; };
+      n.accept = [](const std::string& dir, std::string*) { return fs::exists(fs::path(dir) / "data.bin"); };
+      n.install = [&installs](const std::string& source, const std::string& out, const rekit::sdl::ProgressFn& f, std::string* why) {
+        ++installs;
+        f({"Installing", 0.5, "data.bin"});
+        std::error_code e;
+        fs::create_directories(out, e);
+        fs::copy_file(source, fs::path(out) / "data.bin", e);
+        return !e || (*why = e.message(), false);
+      };
+      g.needs.push_back(n);
+    }
+    SetupOptions o = options(run, (home / "user").string());
+    o.temp_dir = (home / "tmp").string(), o.in_use = own, o.needs_only = true, o.play_button = true;
+    const SetupResult r = go(run, g, Theme{}, o);
+    const fs::path root = rekit::default_family_root(false), la = root / "Need A" / "install", lb = root / "Need B" / "install";
+    EXPECT((r.exit == rekit::kSetupReady) == c.ready && r.install_dir == own);
+    if (c.found) {
+      EXPECT(r.needs == std::vector<std::string>({mine_a.string(), mine_b.string()}) && installs == 0);
+      EXPECT(!run.starts("window ") && !fs::exists(root / "Need A"));  // no window, nothing written
+      continue;
+    }
+    EXPECT(run.has("window small"));
+    if (c.steps != "later") {
+      EXPECT(run.has("screen needs-ask: NOT NOW, DOWNLOAD") && run.has("work: GETTING NEED A'S GAME FILES"));
+      EXPECT(read(la / "data.bin") == a && read(la.parent_path() / rekit::kGameFolderMark).find("game=needa\n") != std::string::npos);
+      EXPECT(recorded_clean(la.string()) && rekit::read_source_record(la.string()) == h(a));
+      EXPECT(rekit::need_users(la.string()) == std::vector<std::string>({"demo"}));
+      EXPECT(!fs::exists(fs::path(o.temp_dir) / "rekit-original-demo-needs" / "a.zip") && !fs::exists(la.parent_path() / "install.part"));
+    }
+    if (std::string(c.name) == "download") {
+      EXPECT(r.needs == std::vector<std::string>({la.string(), lb.string()}) && read(lb / "data.bin") == b && installs == 2);
+      // The next start: both found in their own places, no window, nothing downloaded again.
+      Run again;
+      Game g2 = g;
+      for (rekit::sdl::Need& n : g2.needs) n.find = nullptr;
+      SetupOptions o2 = options(again, (home / "user").string());
+      o2.in_use = own, o2.needs_only = true, o2.temp_dir = o.temp_dir;
+      const SetupResult r2 = go(again, g2, Theme{}, o2);
+      EXPECT(r2.exit == rekit::kSetupReady && r2.needs == r.needs && !again.starts("window ") && installs == 2);
+      EXPECT(again.has("needs: Need A found at " + la.string()));
+    } else if (std::string(c.name) == "later") {
+      EXPECT(run.has("screen needs: RETRY, SEARCH AGAIN, PICK A FOLDER, PICK A FILE, RETRY, SEARCH AGAIN, PICK A FOLDER, PICK A FILE, PLAY, QUIT"));
+      EXPECT(run.has("row Need A: missing, not downloaded (NOT NOW)") && installs == 0 && !fs::exists(root / "Need A"));
+    } else {
+      EXPECT(run.starts("needs: Need B not installed: the download failed ("));
+      EXPECT(run.has("screen needs: RETRY, SEARCH AGAIN, PICK A FOLDER, PICK A FILE, PLAY, QUIT"));
+      if (std::string(c.name) == "retry") {
+        int failed = 0;
+        for (const std::string& l : run.log) failed += l.rfind("needs: Need B not installed: ", 0) == 0;
+        EXPECT(failed == 2 && run.has("needs: step row1:get") && run.has("needs: step play") && !fs::exists(lb));
+      } else if (std::string(c.name) == "folder") {
+        EXPECT(r.needs == std::vector<std::string>({la.string(), mine_b.string()}) && run.has("needs: Need B picked at " + mine_b.string() + ", read there"));
+        EXPECT(!fs::exists(lb) && installs == 1);  // read where it is, never copied
+      } else {
+        EXPECT(r.needs == std::vector<std::string>({la.string(), lb.string()}) && read(lb / "data.bin") == b && installs == 2);
+        EXPECT(run.has("work: INSTALLING NEED B'S GAME FILES") && rekit::read_source_record(lb.string()).empty());
+      }
+    }
+    if ((r.exit == rekit::kSetupReady) != c.ready) run.dump();
   }
 }

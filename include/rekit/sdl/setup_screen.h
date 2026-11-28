@@ -23,9 +23,11 @@
 //   REKIT_SETUP_SHOT=<file.bmp> the frame saved at REKIT_SETUP_FRAMES' end (else the first), then the end (cancelled)
 //   REKIT_SETUP_DOWNLOAD=1      DOWNLOAD pressed once it is offered (a fresh setup with none found starts it anyway)
 //   REKIT_SETUP_ALLOW_FILE=1    file:/// addresses taken for the catalog and its sources (checks only)
-//   REKIT_SETUP_PREVIEW=download|copy|asking|files   a review's picture: the small window downloading, copying a
+//   REKIT_SETUP_PREVIEW=download|copy|asking|files|needs-ask|needs-get|needs   a review's picture: the small window downloading, copying a
 //                               found copy or asking the catalog, or the setup window with a find and a download
 //                               offered, held with made-up numbers until REKIT_SETUP_FRAMES (nothing read or fetched)
+//   REKIT_SETUP_NEEDS=a,b,...  the needs' presses in order: download or later at the question; on the rows,
+//                               row<i>:get|search|folder|file and play (a folder or file through REKIT_SETUP_PICKER)
 //   RE_KIT_TEST=1               a game's test run: no network at all (only file:/// with REKIT_SETUP_ALLOW_FILE)
 #include <SDL3/SDL.h>
 
@@ -61,6 +63,23 @@ struct CopyRow {
   std::string data;                  // its data's version ("1.2"), "" unknown
   bool in_use = false;               // the copy the game plays now
   std::vector<std::string> missing;  // what the game would lack with it, a few plain words each ("music")
+};
+
+// Another game whose files this one needs besides its own (DESIGN.md, Other games a game needs; rekit/needs.h).
+struct Need {
+  std::string key;                      // its catalog entry ("mw3"), asked in the game's original_catalogs
+  std::string title;                    // "MechWarrior 3"
+  std::string folder_name, folder_key;  // its game folder's name and mark, as its own setup makes them
+  std::string user_folder_name;         // its user folder in the family settings root
+  // Where its files are now (the saved and given paths, the family's game and user folders), or "". The kit then
+  // looks in that game's own two places (need_places) before any download. Null: only those.
+  std::function<std::string()> find;
+  // Whether a folder holds that game's files as this game reads them (a found or picked copy, read in place).
+  std::function<bool(const std::string& dir, std::string* why)> accept;
+  // That game's install from a disc, an image or a download at `source` into `out` (a folder that does not exist
+  // yet), on a worker thread; true when whole, else `why` ("cancelled" when the progress said stop).
+  std::function<bool(const std::string& source, const std::string& out, const ProgressFn& progress, std::string* why)> install;
+  std::string version;  // the version of that game's code this game carries, for the catalog's compact sources
 };
 
 // The recipe as the screen needs it (the rest of a recipe stays in the game).
@@ -134,6 +153,13 @@ struct Game {
   // This program's version or release tag ("v1.7.0", "pm-v1.3.0"), for a catalog's "compact" sources that only a game
   // from some version on reads (read_original's game_min); "": those are passed over.
   std::string version;
+  // Other games' files it needs (DESIGN.md, Other games a game needs): once its own files are set, each is found (read
+  // in place), else, after one question in the small window, downloaded from the catalog and installed into that
+  // game's own folder; a failure or NOT NOW opens WHAT <GAME> NEEDS, a row each, PLAY only when all are found.
+  std::vector<Need> needs;
+  // GET THEM FROM THE LAUNCHER under the rows: true when a launcher was started (the setup then ends cancelled, with
+  // SetupResult::to_launcher). Null: not offered.
+  std::function<bool()> open_launcher;
 };
 
 struct SetupOptions {
@@ -148,6 +174,9 @@ struct SetupOptions {
   std::string temp_dir;     // where DOWNLOAD THE GAME FILES puts its folder; "": the system's temp folder
   std::string program_dir;  // this program's folder, for the kit's search
   bool play_button = false; // PLAY in QUIT's place (choosing again at a start): goes on with in_use
+  // The game's own files are in_use and whole: only its needs are set up (none missing: no window at all).
+  bool needs_only = false;
+  bool all_users = false;   // the game's install is for all users: its needs may go into an all-users family root
   bool hidden = false;      // the window never shown (checks); with no video driver asked for, SDL's dummy one
   bool fullscreen = false;  // not used (2026-11-27): the setup is always an ordinary window, so the pickers behave
   int width = 960, height = 540;  // the setup window's (the small window is the kit's own size)
@@ -160,6 +189,8 @@ struct SetupResult {
   SetupExit exit = kSetupCancelled;
   std::string install_dir;  // kSetupReady: the game's files
   std::string error;        // kSetupFailed: why
+  std::vector<std::string> needs;  // kSetupReady: each of Game::needs' folders, in order
+  bool to_launcher = false;        // GET THEM FROM THE LAUNCHER started one
 };
 
 SetupResult run_setup(const Game& game, const Theme& theme, const SetupOptions& options);

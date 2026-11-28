@@ -15,6 +15,7 @@
 
 #include "rekit/archive.h"
 #include "rekit/game_folder.h"
+#include "rekit/needs.h"
 #include "rekit/sdl/child.h"
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_original.h"
@@ -32,7 +33,9 @@ constexpr int W = 960, H = 540, kSmallW = 600, kSmallH = 270;
 // The setup window: the header band, the list of sections at the left, the section's content at the right.
 constexpr int kHeadH = 72, kNavW = 180, kCx = 204, kCw = W - 24 - kCx;
 
-enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo };
+enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo,
+          kNeedGet = 40, kNeedLater, kNeedPlay, kNeedLauncher, kNeedRow = 100 };  // a need's row: kNeedRow + row * 8 + action
+enum NeedAction { kRowGet, kRowSearch, kRowFolder, kRowFile };
 enum Style { kPlain, kPrimary, kLink };
 
 struct Button {
@@ -60,7 +63,8 @@ struct Work {
   InstallResult result;
   std::atomic<bool> cancel{false}, done{false};
   std::string title, sub;  // what it is, and what it works on (a download's source and size, a copy's folder)
-  enum Kind { kLook, kInstall, kDownload, kShared } kind = kLook;
+  enum Kind { kLook, kInstall, kDownload, kShared, kNeed } kind = kLook;
+  size_t row = 0;  // kNeed: which need
   ~Work() {
     cancel = true;
     if (th.joinable()) th.join();
@@ -110,8 +114,9 @@ class Screen {
   void note(const char* fmt, const std::string& a) { say(fmt, a); }
 
  private:
-  // kFiles: GAME FILES (the setup window's section); kAsking: the small window while the catalog is asked.
-  enum Kind { kFiles, kConfirm, kWorking, kAsking } screen_ = kFiles;
+  // kFiles: GAME FILES (the setup window's section); kAsking: the small window while the catalog is asked; kNeedAsk: the
+  // small window asking the needs' catalog, then the one question; kNeeds: WHAT <GAME> NEEDS, a row each.
+  enum Kind { kFiles, kConfirm, kWorking, kAsking, kNeedAsk, kNeeds } screen_ = kFiles;
 
   void say(const char* fmt, const std::string& a = {}, const std::string& b = {});
   void layout();
@@ -131,6 +136,19 @@ class Screen {
   void ask_folder(int what);
   void open_picker();
   void finish_work();
+  // Other games' files (Game::needs): ready() is the end of the game's own part.
+  void ready(const std::string& install_dir);
+  void start_needs();
+  void find_needs();
+  bool needs_found() const;
+  void ask_needs(const std::vector<size_t>& rows, bool then_get);
+  void needs_answered();
+  void next_need();
+  void need_from(size_t row, const std::string& source);
+  void to_needs(const std::string& status, bool good);
+  void finish_needs();
+  void draw_needs();
+  std::string needs_question() const;
   void ask_catalog();
   void offer_download();
   void drop_download();
@@ -197,12 +215,33 @@ class Screen {
   bool download_at_once_ = false;  // the first start with none found: the offer downloads as it comes
   std::vector<OriginalSource> catalog_answer_, offer_;  // the thread's answer; the sources offered
   std::string catalog_why_, original_dir_, downloaded_;  // downloaded_: the fetched file, deleted after its look/install
+  // Game::needs: a row each, in order.
+  struct NeedRow {
+    std::string where;                    // its files, found or installed ("" missing)
+    std::string why;                      // missing: why, in plain words
+    std::vector<OriginalSource> sources;  // what the catalog offers for it
+    bool tried = false;                   // a download was tried or declined: RETRY
+  };
+  std::vector<NeedRow> rows_;
+  bool needs_on_ = false;                // the needs' part has begun
+  std::thread needs_th_;                 // the needs' catalog, asked on its own thread
+  std::atomic<bool> needs_done_{false};
+  bool needs_asked_ = false, needs_then_get_ = false;
+  std::vector<std::vector<OriginalSource>> needs_answer_;
+  std::vector<std::string> needs_why_;
+  std::vector<size_t> needs_rows_asked_, queue_;
+  std::string needs_dir_;                // their downloads' folder
+  std::vector<std::string> needs_steps_; // REKIT_SETUP_NEEDS, in order: download, later, row<i>:get|search|folder|file, play
+  std::string next_step(bool rows);
+  size_t queue_total_ = 0;
 };
 
 Screen::~Screen() {
   stop_ = true;
   work_.reset();
   if (catalog_th_.joinable()) catalog_th_.join();
+  if (needs_th_.joinable()) needs_th_.join();
+  tidy_original_dir(needs_dir_);
   drop_download();
   tidy_original_dir(original_dir_);
   for (SDL_Texture* t : {badge_, background_, band_, plate_})
@@ -247,9 +286,13 @@ void Screen::layout() {
     buttons_.push_back({id, r, std::move(label), std::move(sub), on, style});
   };
   const char* name = "files";
-  if (small_) {  // the small window: the link at the left, CANCEL at the right
+  if (small_ && screen_ == kNeedAsk && !work_) {  // the needs' question (or its catalog asked): NOT NOW, DOWNLOAD
+    name = needs_asked_ ? "needs-asking" : "needs-ask";
+    add(kNeedLater, {kSmallW - 24 - 140 - 12 - 120, 212, 120, 36}, "NOT NOW");
+    if (!needs_asked_) add(kNeedGet, {kSmallW - 24 - 140, 212, 140, 36}, "DOWNLOAD", kPrimary);
+  } else if (small_) {  // the small window: the link at the left, CANCEL at the right
     name = screen_ == kAsking ? "asking" : "work";
-    add(kOwnCopy, {24, 212, 250, 36}, "USE MY OWN COPY INSTEAD", kLink);
+    add(kOwnCopy, {24, 212, 250, 36}, needs_on_ ? "PICK THEM MYSELF" : "USE MY OWN COPY INSTEAD", kLink);
     add(kCancel, {kSmallW - 24 - 120, 212, 120, 36}, "CANCEL");
   } else {
     switch (screen_) {
@@ -274,9 +317,25 @@ void Screen::layout() {
         name = "work";
         add(kCancel, {kCx, 330, 140, 38}, "CANCEL");
         break;
+      case kNeeds:
+      case kNeedAsk:
+        screen_ = kNeeds, name = "needs";
+        for (size_t i = 0; i < rows_.size(); ++i) {
+          if (!rows_[i].where.empty()) continue;
+          const int y = 194 + static_cast<int>(i) * 114 + 60, id = kNeedRow + static_cast<int>(i) * 8;
+          int x = kCx + 16;
+          if (!g_.original_catalogs.empty()) add(id + kRowGet, {x, y, 120, 34}, rows_[i].tried ? "RETRY" : "DOWNLOAD"), x += 130;
+          add(id + kRowSearch, {x, y, 150, 34}, "SEARCH AGAIN"), x += 160;
+          add(id + kRowFolder, {x, y, 150, 34}, "PICK A FOLDER"), x += 160;
+          add(id + kRowFile, {x, y, 130, 34}, "PICK A FILE");
+        }
+        if (g_.open_launcher) add(kNeedLauncher, {kCx, 484, 300, 24}, "GET THEM FROM THE LAUNCHER", kLink);
+        add(kNeedPlay, {kCx + kCw - 140, 476, 140, 40}, "PLAY", kPrimary, {}, needs_found());
+        break;
     }
     // QUIT (or PLAY) at the header's right, last in the keys' order.
     if (screen_ == kFiles) add(kBack, {W - 24 - 110, 20, 110, 32}, o_.play_button && !o_.in_use.empty() ? "PLAY" : "QUIT");
+    if (screen_ == kNeeds) add(kBack, {W - 24 - 110, 20, 110, 32}, "QUIT");
   }
   std::string labels;
   for (const Button& b : buttons_) labels += (labels.empty() ? "" : ", ") + b.label;
@@ -284,6 +343,9 @@ void Screen::layout() {
   say("header %s", t_.header.empty() ? upper(g_.title) : t_.header);
   say("status %s", status_.empty() ? "(none)" : status_);
   if (screen_ == kFiles && !small_ && !o_.notice.empty()) say("notice %s", o_.notice);
+  if (screen_ == kNeeds && !small_)
+    for (size_t i = 0; i < rows_.size(); ++i)
+      say("row %s", g_.needs[i].title + ": " + (rows_[i].where.empty() ? "missing, " + rows_[i].why : "found at " + rows_[i].where));
   hot_ = focus_ = -1;
 }
 
@@ -409,6 +471,8 @@ void Screen::draw_progress(int x, int y, int w, bool small) {
     p = work_->progress, title = work_->title, sub = work_->sub;
   } else if (screen_ == kAsking) {
     title = "GETTING THE ORIGINAL GAME FILES", sub = "Asking the game's catalog...";
+  } else if (screen_ == kNeedAsk) {
+    title = "GETTING READY", sub = "Asking the game's catalog for the other games' files...";
   }
   title_.draw(ren_, title_.fit(title, small ? 20 : 26, w), small ? 20 : 26, t_.accent, x, y, -1);
   body_.draw(ren_, body_.fit(sub, 14, w, 3), 14, t_.dim, x, y + 26, -1);
@@ -447,7 +511,18 @@ void Screen::draw() {
   }
   if (small_) {
     draw_head(w, 56, 32, 22);
-    draw_progress(24, 86, w - 48, true);
+    if (screen_ == kNeedAsk && !needs_asked_ && !work_) {  // the needs' one question
+      title_.draw(ren_, "MORE GAME FILES NEEDED", 20, t_.accent, 24, 86, -1);
+      const int th = body_.draw_wrapped(ren_, needs_question(), 15, t_.text, 24, 108, w - 48, -1);
+      uint64_t size = 0;
+      std::string note;
+      for (const NeedRow& r : rows_)
+        if (r.where.empty() && !r.sources.empty()) size += r.sources.front().size, note = note.empty() ? r.sources.front().note : note;
+      body_.draw(ren_, detail::megabytes(size) + (note.empty() ? std::string() : "  \xC2\xB7  from " + note), 14, t_.dim, 24,
+                 std::min(108 + th + 14, 190), -1);
+    } else {
+      draw_progress(24, 86, w - 48, true);
+    }
   } else {
     draw_head(w, kHeadH, 44, 28);
     // The list of sections: GAME FILES, selected (the later sections come with the in-game menu).
@@ -466,6 +541,8 @@ void Screen::draw() {
     switch (screen_) {
       case kFiles:
       case kAsking: draw_files(); break;
+      case kNeeds:
+      case kNeedAsk: draw_needs(); break;
       case kConfirm: {
         title_.draw(ren_, "USE THESE GAME FILES?", 22, t_.accent, kCx, 108, -1);
         const int th = body_.draw_wrapped(ren_, confirm_text_, 15, t_.text, kCx, 216, kCw, -1);
@@ -588,6 +665,18 @@ void Screen::look_at(const std::string& path, const std::string& file) {
 }
 
 void Screen::picked(int what, const std::string& path) {
+  if (what >= kNeedRow) {  // a need's pick: a folder holding its files is read there; else installed from
+    const size_t i = static_cast<size_t>((what - kNeedRow) / 8);
+    if (i >= rows_.size()) return;
+    const Need& n = g_.needs[i];
+    std::string why;
+    if ((what - kNeedRow) % 8 == kRowFolder && n.accept && n.accept(path, &why)) {
+      rows_[i].where = path, rows_[i].why.clear();
+      say("needs: %s picked at %s, read there", n.title, path);
+      return to_needs(needs_found() ? "Everything is found: PLAY to go on." : "", true);
+    }
+    return need_from(i, path);
+  }
   if (what == kInstallTo) {  // the game's own folder (game_folder_in)
     into_ = fs::path(game_folder_in(path, g_.folder_key, g_.folder_name)).make_preferred().string();
     say("%s goes into %s", g_.title, into_);
@@ -719,6 +808,266 @@ bool Screen::start_shared_copy() {
   return true;
 }
 
+// ---- Other games' files (Game::needs; DESIGN.md, Other games a game needs) ----
+
+namespace {
+
+// A need installed from `source` (a download, a disc, an image) into that game's own place (install_need), the
+// progress from `from` to 1.
+InstallResult install_one(const Need& n, bool all_users, const std::string& user, const std::string& source,
+                          const std::string& sha, const std::string& name, const ProgressFn& f, double from) {
+  InstallResult r;
+  if (!n.install) return r.summary = "this game can't install it", r;
+  const NeedInstall ni = install_need(n.folder_name, n.folder_key, n.user_folder_name, all_users, user, sha, name,
+                                      [&](const std::string& out, std::string* why) {
+                                        return n.install(source, out, [&f, from](const Progress& p) {
+                                          Progress q = p;
+                                          q.fraction = from + p.fraction * (1 - from);
+                                          return f(q);
+                                        }, why);
+                                      });
+  r.ok = ni.ok, r.cancelled = ni.cancelled, r.install_dir = ni.install;
+  r.summary = ni.ok ? n.title + "'s game files are installed." : ni.busy ? "another setup is installing them (" + ni.why + ")" : ni.why;
+  return r;
+}
+
+}  // namespace
+
+// The game's own files are set: its needs next, or the end.
+void Screen::ready(const std::string& install_dir) {
+  result_.install_dir = install_dir;
+  if (g_.needs.empty()) {
+    result_.exit = kSetupReady, done_ = true;
+    return;
+  }
+  start_needs();
+}
+
+void Screen::start_needs() {
+  needs_on_ = true;
+  rows_.assign(g_.needs.size(), NeedRow{});
+  find_needs();
+  if (needs_found()) return finish_needs();
+  std::vector<size_t> missing;
+  for (size_t i = 0; i < rows_.size(); ++i)
+    if (rows_[i].where.empty()) missing.push_back(i);
+  ask_needs(missing, false);
+  if (!needs_asked_) return to_needs("", true);
+  to_small();
+  screen_ = kNeedAsk, layout();
+}
+
+// Each missing need looked for: the game's own find, then that game's own two places (an earlier install by its setup,
+// the launcher or this game). Found ones are read where they are.
+void Screen::find_needs() {
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    const Need& n = g_.needs[i];
+    NeedRow& row = rows_[i];
+    std::string why, w;
+    std::error_code ec;
+    if (!row.where.empty() && fs::is_directory(row.where, ec)) continue;
+    row.where.clear();
+    try {
+      if (n.find) w = n.find();
+    } catch (...) {
+      w.clear();
+    }
+    if (w.empty())
+      for (const std::string& p : need_places(n.folder_name, n.user_folder_name, o_.all_users))
+        if (!p.empty() && fs::is_directory(p, ec) && n.accept && n.accept(p, &why)) {
+          w = p;
+          break;
+        }
+    if (!w.empty()) row.where = w, row.why.clear(), say("needs: %s found at %s", n.title, w);
+    else if (row.why.empty()) row.why = "not found on this computer";
+  }
+}
+
+bool Screen::needs_found() const {
+  for (const NeedRow& r : rows_)
+    if (r.where.empty()) return false;
+  return true;
+}
+
+// The catalog asked for `rows`' sources, on a thread of its own; `then_get`: downloaded as they come (RETRY).
+void Screen::ask_needs(const std::vector<size_t>& rows, bool then_get) {
+  if (needs_asked_) return;
+  std::vector<std::string> catalogs = g_.original_catalogs;
+  if (kit_test_mode())
+    catalogs.erase(std::remove_if(catalogs.begin(), catalogs.end(),
+                                  [&](const std::string& a) { return !allow_file_ || a.rfind("file:///", 0) != 0; }),
+                   catalogs.end());
+  if (catalogs.empty() || g_.catalog_keys.empty()) {
+    for (size_t i : rows) rows_[i].why = "not found on this computer, and this game names no download for it";
+    return say("needs: no catalog asked");
+  }
+  std::string error;
+  if (needs_dir_.empty() && (needs_dir_ = original_dir(o_.temp_dir, g_.id + "-needs", &error)).empty()) {
+    for (size_t i : rows) rows_[i].why = "it can't be downloaded (" + error + ")";
+    return say("needs: no catalog asked: %s", error);
+  }
+  if (needs_th_.joinable()) needs_th_.join();
+  needs_asked_ = true, needs_then_get_ = then_get, needs_done_ = false, needs_rows_asked_ = rows;
+  std::vector<std::string> keys;
+  for (size_t i : rows) keys.push_back(g_.needs[i].key);
+  std::vector<std::string> versions;
+  for (size_t i : rows) versions.push_back(g_.needs[i].version);
+  say("needs: asking %s", catalogs.front());
+  needs_th_ = std::thread([this, catalogs, signers = g_.catalog_keys, keys, versions, dir = needs_dir_, allow = allow_file_] {
+    std::vector<std::vector<OriginalSource>> got(keys.size());
+    std::vector<std::string> why(keys.size());
+    for (size_t k = 0; k < keys.size() && !stop_.load(); ++k)
+      catalog_sources(catalogs, signers, keys[k], dir, allow, [this](double) { return !stop_.load(); }, &got[k], &why[k], versions[k]);
+    needs_answer_ = std::move(got), needs_why_ = std::move(why);
+    needs_done_ = true;
+  });
+}
+
+void Screen::needs_answered() {
+  needs_asked_ = false;
+  if (needs_th_.joinable()) needs_th_.join();
+  queue_.clear();
+  for (size_t k = 0; k < needs_rows_asked_.size() && k < needs_answer_.size(); ++k) {
+    NeedRow& row = rows_[needs_rows_asked_[k]];
+    row.sources = needs_answer_[k];
+    if (row.sources.empty()) row.why = "not found on this computer, and it can't be downloaded now (" + needs_why_[k] + ")";
+    else if (row.where.empty()) queue_.push_back(needs_rows_asked_[k]);
+    say("needs: %s", g_.needs[needs_rows_asked_[k]].title + ": " + std::to_string(row.sources.size()) + " sources offered");
+  }
+  if (needs_then_get_) {
+    queue_total_ = queue_.size();
+    status_.clear();
+    return queue_.empty() ? to_needs("", true) : next_need();
+  }
+  if (screen_ != kNeedAsk) return queue_.clear(), layout();  // NOT NOW pressed while asking: offered on RETRY
+  if (queue_.empty()) return to_needs("", true);
+  queue_.clear();
+  layout();
+  const std::string a = next_step(false);
+  if (a == "download") activate(kNeedGet);
+  else if (a == "later") activate(kNeedLater);
+}
+
+// The next need in the queue downloaded and installed; the queue done: the end when all are found, else the rows.
+void Screen::next_need() {
+  while (!queue_.empty() && !rows_[queue_.front()].where.empty()) queue_.erase(queue_.begin());
+  if (queue_.empty()) {
+    find_needs();
+    if (needs_found()) return finish_needs();
+    return to_needs("", true);
+  }
+  const size_t i = queue_.front();
+  queue_.erase(queue_.begin());
+  const Need& n = g_.needs[i];
+  const OriginalSource& o = rows_[i].sources.front();
+  auto w = std::make_unique<Work>();
+  w->kind = Work::kNeed, w->row = i;
+  w->title = "GETTING " + upper(n.title) + "'S GAME FILES";
+  const size_t nth = queue_total_ - queue_.size();
+  w->sub = (queue_total_ > 1 ? std::to_string(nth) + " of " + std::to_string(queue_total_) + "  \xC2\xB7  " : std::string()) +
+           (o.note.empty() ? std::string("From the game's catalog") : "From " + o.note) + "  \xC2\xB7  " + detail::megabytes(o.size);
+  start_work(std::move(w), [n, sources = rows_[i].sources, dir = needs_dir_, allow = allow_file_, all = o_.all_users,
+                            user = g_.folder_key](const ProgressFn& f) {
+    const InstallResult got = fetch_original(sources, dir, allow, [&f](const Progress& p) {
+      Progress q = p;
+      q.fraction = p.fraction * 0.6;
+      return f(q);
+    });
+    if (!got.ok) {
+      InstallResult r = got;
+      if (!r.cancelled) r.summary = "the download failed (" + got.summary + ")";
+      return r;
+    }
+    std::string sha, name;
+    for (const OriginalSource& s : sources)
+      if (fs::path(got.install_dir).filename().string() == s.name) sha = s.sha256, name = s.name;
+    InstallResult r = install_one(n, all, user, got.install_dir, sha, name, f, 0.6);
+    std::error_code ec;
+    fs::remove(got.install_dir, ec);  // the kit's own download, in its marked folder
+    return r;
+  });
+}
+
+// A picked disc, image or download (or a folder that is not that game's install) installed into that game's place.
+void Screen::need_from(size_t row, const std::string& source) {
+  const Need& n = g_.needs[row];
+  auto w = std::make_unique<Work>();
+  w->kind = Work::kNeed, w->row = row;
+  w->title = "INSTALLING " + upper(n.title) + "'S GAME FILES";
+  w->sub = "From " + source;
+  queue_.clear(), queue_total_ = 1;
+  start_work(std::move(w), [n, source, all = o_.all_users, user = g_.folder_key](const ProgressFn& f) {
+    return install_one(n, all, user, source, "", "", f, 0);
+  });
+}
+
+// WHAT <GAME> NEEDS in the setup window.
+void Screen::to_needs(const std::string& status, bool good) {
+  const bool was = small_;
+  small_ = false, own_copy_ = false;
+  if (was && win_) size_window();
+  status_ = status, status_good_ = good;
+  if (status_.empty() && !needs_found()) {
+    std::vector<std::string> names;
+    for (size_t i = 0; i < rows_.size(); ++i)
+      if (rows_[i].where.empty()) names.push_back(g_.needs[i].title);
+    status_ = "Still missing: " + names.front();
+    for (size_t k = 1; k < names.size(); ++k) status_ += (k + 1 == names.size() ? " and " : ", ") + names[k];
+    status_ += ". PLAY waits until " + std::string(names.size() > 1 ? "they are" : "it is") + " found.", status_good_ = false;
+  }
+  screen_ = kNeeds, layout();
+  const std::string a = next_step(true);  // a check's next press on the rows
+  if (a == "play") return activate(kNeedPlay);
+  if (a.rfind("row", 0) == 0 && a.size() > 4) {
+    const int i = std::atoi(a.c_str() + 3);
+    const std::string act = a.substr(a.find(':') + 1);
+    const int k = act == "get" ? kRowGet : act == "search" ? kRowSearch : act == "folder" ? kRowFolder : kRowFile;
+    activate(kNeedRow + i * 8 + k);
+  }
+}
+
+// The next REKIT_SETUP_NEEDS step for the question (download, later) or for the rows (the others); "" none.
+std::string Screen::next_step(bool rows) {
+  if (needs_steps_.empty()) return {};
+  const std::string a = needs_steps_.front();
+  const bool for_rows = a != "download" && a != "later";
+  if (for_rows != rows) return {};
+  needs_steps_.erase(needs_steps_.begin());
+  say("needs: step %s", a);
+  return a;
+}
+
+void Screen::finish_needs() {
+  result_.needs.clear();
+  for (const NeedRow& r : rows_) result_.needs.push_back(r.where);
+  say("needs: all found");
+  result_.exit = kSetupReady, done_ = true;
+}
+
+// "MechWarrior 1 Remake also needs MechWarrior 3's and Pirate's Moon's game files. Download them?"
+std::string Screen::needs_question() const {
+  std::vector<std::string> names;
+  for (size_t i = 0; i < rows_.size(); ++i)
+    if (rows_[i].where.empty() && !rows_[i].sources.empty()) names.push_back(g_.needs[i].title + "'s");
+  std::string list = names.empty() ? std::string() : names.front();
+  for (size_t k = 1; k < names.size(); ++k) list += (k + 1 == names.size() ? " and " : ", ") + names[k];
+  return g_.title + " also needs " + list + " game files. Download them?";
+}
+
+void Screen::draw_needs() {
+  title_.draw(ren_, title_.fit("WHAT " + upper(g_.title) + " NEEDS", 22, kCw), 22, t_.accent, kCx, 104, -1);
+  panel(124, 58, upper(g_.title).c_str());
+  body_.draw(ren_, body_.fit("Found: " + result_.install_dir, 14, kCw - 32), 14, t_.good, kCx + 16, 160, -1);
+  int y = 194;
+  for (size_t i = 0; i < rows_.size(); ++i, y += 114) {
+    panel(y, 104, upper(g_.needs[i].title).c_str());
+    const bool ok = !rows_[i].where.empty();
+    body_.draw(ren_, body_.fit(ok ? "Found: " + rows_[i].where : "Missing: " + rows_[i].why, 14, kCw - 32), 14, ok ? t_.good : t_.bad,
+               kCx + 16, y + 42, -1);
+  }
+  if (!status_.empty()) body_.draw_wrapped(ren_, status_, 14, status_good_ ? t_.good : t_.bad, kCx, y + 2, kCw - 160, -1);
+}
+
 void Screen::size_window() {
   const int w = small_ ? kSmallW : std::max(o_.width, 640), h = small_ ? kSmallH : std::max(o_.height, 360);
   SDL_SetWindowResizable(win_, !small_);
@@ -737,7 +1086,7 @@ void Screen::to_small() {
 void Screen::to_full(const std::string& status, bool good) {
   const bool was = small_;
   small_ = false, own_copy_ = false, use_found_ = false;
-  if (was) size_window();
+  if (was && win_) size_window();
   status_ = status, status_good_ = good;
   screen_ = kFiles, layout();
 }
@@ -750,15 +1099,26 @@ void Screen::finish_work() {
   }
   if (work_->th.joinable()) work_->th.join();
   const Work::Kind kind = work_->kind;
+  const size_t work_row = work_->row;
   work_.reset();
   const bool own = own_copy_;
+  if (kind == Work::kNeed) {
+    NeedRow& row = rows_[work_row];
+    const std::string& title = g_.needs[work_row].title;
+    if (r.ok) row.where = r.install_dir, row.why.clear(), say("needs: %s installed at %s", title, r.install_dir);
+    else row.why = r.summary, say("needs: %s not installed: %s", title, r.summary);
+    if (r.cancelled || own) {
+      queue_.clear();
+      find_needs();
+      return to_needs(own ? "Pick them yourself: a folder holding them, a disc, an image or a download." : r.summary, true);
+    }
+    return next_need();
+  }
   const std::string pick_own = "Pick your own copy: " + what_to_pick() + ".";
   if (kind == Work::kShared) {
     if (r.ok) {
       say("original: %s", r.summary);
-      result_.exit = kSetupReady, result_.install_dir = r.install_dir;
-      done_ = true;
-      return;
+      return ready(r.install_dir);
     }
     if (r.cancelled || own) return to_full(own ? pick_own : r.summary, true);
     if (!r.summary.empty()) say("original: shared copy not used: %s", r.summary);
@@ -779,11 +1139,7 @@ void Screen::finish_work() {
   if (!r.summary.empty()) say("%s", r.summary);
   if (kind == Work::kInstall) {
     drop_download();
-    if (r.ok) {
-      result_.exit = kSetupReady, result_.install_dir = r.install_dir.empty() ? out_dir() : r.install_dir;
-      done_ = true;
-      return;
-    }
+    if (r.ok) return ready(r.install_dir.empty() ? out_dir() : r.install_dir);
     return to_full(own ? pick_own : r.summary, own || r.cancelled);
   }
   const Found& f = *found_;
@@ -799,9 +1155,7 @@ void Screen::finish_work() {
     return to_full(o_.same_words, true);
   if (f.kind == Found::kInstall && f.on_disk && !o_.default_out.empty() && fs::equivalent(f.path, o_.default_out, same)) {
     // The game's own copy, set up already: used where it is.
-    result_.exit = kSetupReady, result_.install_dir = f.path;
-    done_ = true;
-    return;
+    return ready(f.path);
   }
   words_ = found_words(f);
   found_name_ = fs::path(f.path).filename().string();
@@ -908,11 +1262,63 @@ void Screen::activate(int id) {
         drop_download();
         into_.clear(), status_.clear(), screen_ = kFiles, layout();
       } else if (screen_ == kFiles) {
-        if (o_.play_button && !o_.in_use.empty()) result_.exit = kSetupReady, result_.install_dir = o_.in_use;
+        if (o_.play_button && !o_.in_use.empty()) return ready(o_.in_use);
         done_ = true;
+      } else if (screen_ == kNeeds) {
+        done_ = true;  // cancelled: the needs not all found
       }
       break;
-    default: break;
+    case kNeedGet:
+      queue_.clear();
+      for (size_t i = 0; i < rows_.size(); ++i)
+        if (rows_[i].where.empty() && !rows_[i].sources.empty()) queue_.push_back(i), rows_[i].tried = true;
+      queue_total_ = queue_.size();
+      say("needs: downloading %s", std::to_string(queue_total_));
+      next_need();
+      break;
+    case kNeedLater:
+      for (NeedRow& r : rows_)
+        if (r.where.empty()) r.tried = true, r.why = "not downloaded (NOT NOW)";
+      say("needs: not now");
+      to_needs("", true);
+      break;
+    case kNeedPlay:
+      if (needs_found()) finish_needs();
+      break;
+    case kNeedLauncher:
+      if (g_.open_launcher && g_.open_launcher()) {
+        say("needs: the launcher started");
+        result_.exit = kSetupCancelled, result_.to_launcher = true, done_ = true;
+      } else {
+        status_ = "The launcher could not be started.", status_good_ = false, layout();
+      }
+      break;
+    default:
+      if (id >= kNeedRow && static_cast<size_t>((id - kNeedRow) / 8) < rows_.size()) {
+        const size_t i = static_cast<size_t>((id - kNeedRow) / 8);
+        switch ((id - kNeedRow) % 8) {
+          case kRowGet:
+            rows_[i].tried = true;
+            if (!rows_[i].sources.empty()) {
+              queue_ = {i}, queue_total_ = 1;
+              next_need();
+            } else {
+              ask_needs({i}, true);
+              status_ = needs_asked_ ? "Asking the game's catalog..." : "", status_good_ = true;
+              layout();
+            }
+            break;
+          case kRowSearch:
+            rows_[i].why.clear();
+            find_needs();
+            to_needs(needs_found() ? "Everything is found: PLAY to go on." : "", true);
+            break;
+          case kRowFolder: ask_folder(id); break;
+          case kRowFile: ask_file(id); break;
+          default: break;
+        }
+      }
+      break;
   }
 }
 
@@ -987,6 +1393,35 @@ void Screen::preview(const std::string& what) {
     status_ = "No game files are set up yet. Use the copy found here, pick your own, or download them.", status_good_ = true;
     return layout();
   }
+  if (what.rfind("needs", 0) == 0 && !g_.needs.empty()) {  // needs-ask, needs-get, needs: made-up rows
+    needs_on_ = true;
+    rows_.assign(g_.needs.size(), NeedRow{});
+    result_.install_dir = (fs::path("C:/Games/BattleTech") / g_.title / "install").make_preferred().string();
+    OriginalSource b = o;
+    b.size = 323000000;
+    for (size_t i = 0; i < rows_.size(); ++i) rows_[i].sources = {i == 0 ? o : b};
+    if (what == "needs") {
+      rows_[0].where = (fs::path("C:/Games/BattleTech") / g_.needs[0].folder_name / "install").make_preferred().string();
+      for (size_t i = 1; i < rows_.size(); ++i) rows_[i].tried = true, rows_[i].why = "the download failed (it does not match its SHA-256)";
+      return to_needs("", true);
+    }
+    to_small();
+    screen_ = kNeedAsk;
+    if (what == "needs-ask") return layout();
+    queue_ = {0}, queue_total_ = rows_.size();
+    auto w = std::make_unique<Work>();
+    w->kind = Work::kNeed;
+    w->title = "GETTING " + upper(g_.needs[0].title) + "'S GAME FILES";
+    w->sub = "1 of " + std::to_string(rows_.size()) + "  Â·  From the Internet Archive  Â·  " + detail::megabytes(o.size);
+    const Progress p{"Downloading", 0.25, "263 of 625 MB  Â·  4.1 MB/s"};
+    w->progress = p;
+    return start_work(std::move(w), [p](const ProgressFn& f) {
+      while (f(p)) SDL_Delay(5);
+      InstallResult r;
+      r.cancelled = true, r.summary = "Stopped. Nothing was changed.";
+      return r;
+    });
+  }
   to_small();
   if (what == "asking") return screen_ = kAsking, layout();
   auto w = std::make_unique<Work>();
@@ -1014,6 +1449,12 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   allow_file_ = SDL_getenv("REKIT_SETUP_ALLOW_FILE") != nullptr;
   if (const char* k = SDL_getenv("REKIT_SETUP_NAV_INSTALL")) nav_install_ = k;
   if (const char* p = SDL_getenv("REKIT_SETUP_PREVIEW")) preview_ = p;
+  if (const char* a = SDL_getenv("REKIT_SETUP_NEEDS"))
+    for (std::string all = a, step; !all.empty();) {
+      const size_t c = std::min(all.find(','), all.size());
+      if (!(step = all.substr(0, c)).empty()) needs_steps_.push_back(step);
+      all.erase(0, std::min(c + 1, all.size()));
+    }
   const bool find = SDL_getenv("REKIT_SETUP_FIND") != nullptr;
   // A fresh setup (no files in use, nothing to look at first, nothing to say about them): the automatic first start.
   const bool fresh = o_.in_use.empty() && o_.look_first.empty() && o_.notice.empty() && !find && preview_.empty();
@@ -1021,8 +1462,14 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     found_here_ = detail::search_copy(g_, o_.program_dir), searched_ = true;
     say(found_here_.empty() ? "start: no copy found on this computer" : "start: a copy found at %s", found_here_);
   }
-  if (preview_.empty()) ask_catalog();
-  small_ = fresh && (!found_here_.empty() || catalog_asked_);
+  // Only the needs (the game's own files in use and whole): none missing ends here, with no window.
+  if (o_.needs_only && preview_.empty() && !g_.needs.empty()) {
+    result_.install_dir = o_.in_use;
+    start_needs();
+    if (done_) return result_;
+  }
+  if (preview_.empty() && !needs_on_) ask_catalog();
+  if (!needs_on_) small_ = fresh && (!found_here_.empty() || catalog_asked_);
   SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY | (small_ ? 0 : SDL_WINDOW_RESIZABLE);
   if (o_.hidden) flags |= SDL_WINDOW_HIDDEN;
   win_ = SDL_CreateWindow(g_.title.c_str(), small_ ? kSmallW : std::max(o_.width, 640), small_ ? kSmallH : std::max(o_.height, 360), flags);
@@ -1036,13 +1483,15 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   if (!o_.hidden) SDL_SetRenderVSync(ren_, 1);
   load_look();
   const bool pads = !o_.hidden && SDL_InitSubSystem(SDL_INIT_GAMEPAD);
-  if (!o_.in_use.empty())
+  if (!o_.in_use.empty() && !needs_on_)
     status_ = "In use: " + o_.in_use + (o_.play_button ? ". Choose other files below, or PLAY to go on." : "."), status_good_ = true;
   const char* frames_env = SDL_getenv("REKIT_SETUP_FRAMES");
   const long frames_max = frames_env ? std::atol(frames_env) : 0;
   const char* shot = SDL_getenv("REKIT_SETUP_SHOT");
   if (!preview_.empty()) {
     preview(preview_);
+  } else if (needs_on_) {
+    layout();
   } else if (!o_.look_first.empty()) {
     layout();
     look_at(o_.look_first);
@@ -1133,10 +1582,11 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     }
     if (work_ && work_->done) finish_work();
     if (catalog_asked_ && catalog_done_) offer_download();
+    if (needs_asked_ && needs_done_) needs_answered();
     if (done_) break;
     draw();
     // A preview's frames count while its made-up work holds; else only those drawn with nothing at work.
-    const bool counting = !preview_.empty() || (!work_ && !catalog_asked_);
+    const bool counting = !preview_.empty() || (!work_ && !catalog_asked_ && !needs_asked_);
     const bool last = frames_max <= 0 || (counting && frames + 1 >= frames_max);
     if (shot && *shot && last) {  // the frame as drawn, then the end (a review's picture; never committed)
       if (SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr)) {
@@ -1157,7 +1607,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
       if (work_) work_->cancel = true;
       done_ = true;
     }
-    if (!o_.hidden && !work_ && !asking_ && !catalog_asked_) SDL_WaitEventTimeout(nullptr, 16);
+    if (!o_.hidden && !work_ && !asking_ && !catalog_asked_ && !needs_asked_) SDL_WaitEventTimeout(nullptr, 16);
     else if (!o_.hidden) SDL_Delay(16);
   }
   work_.reset();
