@@ -350,12 +350,9 @@ it in two places in its loop:
   is set. `RE_KIT_TEST=1` turns off both the hint and the keys, though a
   game's own button (`show()`) still opens the menu. The hint fades in over
   0.4 s and out over the last 0.8 s, by the clock (the game's frame rate
-  does not change it); its `serial` changes only while it fades. A small ×
-  at its top right closes it for this start: it fades out at once, and the
-  count of starts is as it was. Only a click inside the ×'s own 26 px
-  square is the kit's (its up too). Every other click, on the rest of the
-  hint included, is the game's, and none is taken while the game holds the
-  mouse (relative mode).
+  does not change it); its `serial` changes only while it fades. It has no ×
+  (2026-11-28: the one it had could not be clicked in the games): every
+  click, on the hint included, is the game's, and it fades away on its own.
 - **Sounds** play nothing under `RE_KIT_TEST`, on the setup screen and in
   the menu, so a test run's presses are silent. The kit's test runner asks
   SDL for its dummy audio driver as well (unless one is set), for every

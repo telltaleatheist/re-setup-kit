@@ -262,10 +262,8 @@ struct GameMenu::Impl {
   bool runs_on_drawn = false;  // the header's NOT PAUSED (hooks.runs_on) as last drawn
   // The hint.
   bool hint_on = false, hint_started = false;
-  uint64_t hint_from = 0, hint_closed = 0;  // its first frame; when its × was clicked (0: not)
-  SDL_FRect hint_x{};                       // the ×'s hit area, the window's logical pixels (w 0: not drawn)
+  uint64_t hint_from = 0;  // its first frame
   uint8_t hint_alpha = 0;                   // the alpha drawn
-  uint8_t hint_x_button = 0;                // the mouse button whose down the × took (its up is taken too)
   // The picture.
   SDL_Surface* surf = nullptr;
   SDL_Renderer* ren = nullptr;
@@ -532,33 +530,15 @@ struct GameMenu::Impl {
       menu_input(e);
       return true;
     }
-    if (hint_takes(e)) return true;
     track_game(e);
     if (e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) dirty = true;
     deliver(e);
     return false;
   }
-  // The hint's ×: a click inside its own rectangle closes the hint (for this start; it fades out). Every other click,
-  // the rest of the hint's included, is the game's, and none is taken while the game holds the mouse (relative mode).
-  bool hint_takes(const SDL_Event& e) {
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && hint_x_button && e.button.button == hint_x_button) {
-      hint_x_button = 0;
-      return true;
-    }
-    if (e.type != SDL_EVENT_MOUSE_BUTTON_DOWN || !hint_on || hint_closed || hint_x.w <= 0 || shown != kHint) return false;
-    if (h.window && SDL_GetWindowRelativeMouseMode(h.window)) return false;
-    const SDL_FPoint at{e.button.x, e.button.y};
-    if (!SDL_PointInRectFloat(&at, &hint_x)) return false;
-    hint_closed = std::max<uint64_t>(now(), hint_from + 1), hint_x_button = e.button.button;
-    log("menu: the hint closed (its x)");
-    return true;
-  }
   // The hint's end and its alpha at `n`: in over hint_in_ms(), out over the hint_out_ms() before its end (10 s after its
-  // first frame, or the ×'s click plus hint_out_ms()). By the clock, so the game's own rate does not change it.
-  uint64_t hint_end() const {
-    const uint64_t stays = notice ? notice_ms() : hint_ms();
-    return hint_closed ? std::min(hint_closed + hint_out_ms(), hint_from + stays) : hint_from + stays;
-  }
+  // first frame). By the clock, so the game's own rate does not change it. Every click is the game's (2026-11-28: the
+  // × it had is gone; it fades away on its own).
+  uint64_t hint_end() const { return hint_from + (notice ? notice_ms() : hint_ms()); }
   uint8_t hint_alpha_at(uint64_t n) const {
     const uint64_t end = hint_end();
     if (n >= end) return 0;
@@ -743,7 +723,7 @@ struct GameMenu::Impl {
   }
   void show_notice() {
     prompt_waits = notice = true;
-    hint_on = true, hint_started = false, hint_closed = 0, hint_x = {}, hint_alpha = 0, dirty = true;
+    hint_on = true, hint_started = false, hint_alpha = 0, dirty = true;
     if (!unfinished.empty()) log("menu: the update notice: " + unfinished + " did not finish (this is " + have() + ")");
     else log("menu: the update notice: " + game_name() + " " + version_number(upd.tag) + " (" + keys_words() + ")");
   }
@@ -1472,16 +1452,14 @@ struct GameMenu::Impl {
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 0);
     SDL_RenderClear(ren);
-    // "SETUP keys" and a small × at the top right, whose hit area is 26 px square however small it is drawn; the
-    // start-up check's find in its place, "UPDATE AVAILABLE 1.4.0 · press keys".
+    // "SETUP keys"; the start-up check's find in its place, "UPDATE AVAILABLE 1.4.0 · press keys".
     const std::string a = !notice ? "SETUP" : unfinished.empty() ? "UPDATE AVAILABLE" : "UPDATE DIDN'T FINISH";
     const std::string b = !notice ? keys_words()
                           : unfinished.empty() ? version_number(upd.tag) + " \xC2\xB7 press " + keys_words()
                                                : "press " + keys_words();
     const int size = 21;
-    const float aw = static_cast<float>(bold.width(a, size)), bw = static_cast<float>(body.width(b, size)), hh = 39, xs = 26;
-    const SDL_FRect box{20, lh - 16 - hh, 14 + aw + 11 + bw + 10 + xs + 2, hh};
-    hint_x = {box.x + box.w - xs - 2, box.y + 2, xs, xs};
+    const float aw = static_cast<float>(bold.width(a, size)), bw = static_cast<float>(body.width(b, size)), hh = 39;
+    const SDL_FRect box{20, lh - 16 - hh, 14 + aw + 11 + bw + 14, hh};
     SDL_SetRenderDrawColor(ren, 8, 11, 16, 158);
     SDL_RenderFillRect(ren, &box);
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -1490,10 +1468,6 @@ struct GameMenu::Impl {
     SDL_RenderRect(ren, &box);
     bold.draw(ren, a, size, t.accent, static_cast<int>(box.x + 14), static_cast<int>(box.y + hh / 2), -1);
     body.draw(ren, b, size, t.dim, static_cast<int>(box.x + 14 + aw + 11), static_cast<int>(box.y + hh / 2), -1);
-    const float cx = hint_x.x + xs / 2, cy = hint_x.y + xs / 2, r = 4.5f;
-    SDL_SetRenderDrawColor(ren, t.dim.r, t.dim.g, t.dim.b, 255);
-    for (const float d : {-0.5f, 0.0f, 0.5f})  // a little over a pixel thick
-      SDL_RenderLine(ren, cx - r + d, cy - r, cx + r + d, cy + r), SDL_RenderLine(ren, cx - r + d, cy + r, cx + r + d, cy - r);
     SDL_RenderPresent(ren);
     // The fade: the box's alpha scaled (the picture is straight RGBA, the rest of it clear).
     if (hint_alpha == 255) return;
@@ -1511,7 +1485,7 @@ struct GameMenu::Impl {
     const uint64_t n = now();
     push_test_keys(n);
     if (hint_on && !hint_started) hint_started = true, hint_from = n;
-    if (hint_on && n >= hint_end()) hint_on = notice = false, hint_x = {};
+    if (hint_on && n >= hint_end()) hint_on = notice = false;
     if (hint_on && hint_alpha_at(n) != hint_alpha) hint_alpha = hint_alpha_at(n), dirty = true;  // a new picture only while fading
     if (checking && checking->done && checking->th.joinable()) finish_check();
     if (checking && !checking->done && open && page == kCheck && n - check_drawn_at >= 200) {

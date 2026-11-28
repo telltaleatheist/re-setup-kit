@@ -783,9 +783,9 @@ TEST(game_menu_hint_time_from_the_settings_file) {
   EXPECT(a0 == 0 && a50 == 255 && a3900 == 255 && a4000 == -1);  // no fade: whole from the next frame
 }
 
-// The hint's ×: a click inside it closes the hint (it fades out over 0.8 s) and the game never sees that click; a
-// click on the rest of the hint, or where the × was once it is gone, is the game's.
-TEST(game_menu_hint_x_closes_it_and_only_it) {
+// The hint has no ×: every click on it, its right end included, is the game's, and it stays until it fades on its own
+// (2026-11-28: the × could not be clicked in the games, so it was taken out).
+TEST(game_menu_hint_clicks_are_the_games) {
   Env env;
   env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr);
   std::error_code ec;
@@ -796,30 +796,18 @@ TEST(game_menu_hint_x_closes_it_and_only_it) {
   GameMenu m(hint_hooks(host, seen), {});
   host.frame(m);
   host.now = 2000, host.frame(m);
-  host.shot(m, "hint-x");
+  host.shot(m, "hint");
   const float d = SDL_GetWindowPixelDensity(host.win);
   const HintSeen box = seen;
-  const float wx = (box.x0 + 20) / d, wy = (box.y0 + box.y1) / 2.0f / d;  // the hint's words
-  const float xx = (box.x1 - 14) / d, xy = (box.y0 + 15) / d;             // the middle of the ×'s area
-  std::printf("  the hint %d,%d to %d,%d (density %.1f), alpha %d; the x at %.0f,%.0f\n", box.x0, box.y0, box.x1, box.y1, d,
-              box.alpha, xx, xy);
-  EXPECT(box.alpha == 255 && box.y1 > box.y0 + 30);
-  click(m, host.win, wx, wy);
-  const size_t words = host.got.size();
-  host.got.clear();
-  click(m, host.win, xx, xy);
-  const size_t on_x = host.got.size();
-  host.now = 2400, host.frame(m);
-  const int half = seen.alpha;
+  const float wy = (box.y0 + box.y1) / 2.0f / d;
+  click(m, host.win, (box.x0 + 20) / d, wy);  // the words
+  click(m, host.win, (box.x1 - 8) / d, (box.y0 + 12) / d);  // the right end, where the × was
+  const size_t got = host.got.size();
   host.now = 2800, seen = HintSeen{}, host.frame(m);
-  const int gone = seen.alpha;
-  click(m, host.win, xx, xy);
-  const size_t after = host.got.size();
-  bool said = false;
-  for (const std::string& l : host.log) said = said || l == "menu: the hint closed (its x)";
-  std::printf("  clicks the game got: on the words %zu, on the x %zu, after %zu; alpha 0.4 s after %d, 0.8 s after %d\n", words,
-              on_x, after, half, gone);
-  EXPECT(words == 2 && on_x == 0 && said && half > 90 && half < 170 && gone == -1 && after == 2);
+  const int still = seen.alpha;
+  std::printf("  the hint %d,%d to %d,%d, alpha %d; clicks the game got %zu; alpha 0.8 s later %d\n", box.x0, box.y0, box.x1,
+              box.y1, box.alpha, got, still);
+  EXPECT(box.alpha == 255 && got == 4 && still == 255);
   fs::remove_all(tmp("user"), ec);
 }
 
