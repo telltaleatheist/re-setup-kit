@@ -177,6 +177,7 @@ class Screen {
   std::unique_ptr<Work> work_;
   std::shared_ptr<Found> found_;
   std::string found_name_, found_sub_, words_, into_, confirm_text_, confirm_into_;
+  bool confirm_in_place_ = false;  // the confirm's copy is played where it is (Game::in_place)
   Pick pick_;
   bool asking_ = false, ask_pending_ = false, ask_folder_ = false;
   Uint64 ask_at_ = 0;
@@ -227,6 +228,14 @@ std::string Screen::out_dir() const {
 }
 
 void Screen::confirm_text() {
+  const std::string own = found_ ? detail::in_place_dir(g_, *found_, into_, o_, !downloaded_.empty()) : std::string();
+  confirm_in_place_ = !own.empty();
+  if (confirm_in_place_) {
+    confirm_text_ = words_ + " It is played where it is: nothing is copied, and nothing is written into it.";
+    confirm_into_ = own;
+    say("game files read where they are, %s", confirm_into_);
+    return;
+  }
   confirm_text_ = words_ + " Your own files are only read, and may be deleted afterwards.";
   confirm_into_ = out_dir();
   say("game files into %s", confirm_into_);
@@ -460,7 +469,8 @@ void Screen::draw() {
       case kConfirm: {
         title_.draw(ren_, "USE THESE GAME FILES?", 22, t_.accent, kCx, 108, -1);
         const int th = body_.draw_wrapped(ren_, confirm_text_, 15, t_.text, kCx, 216, kCw, -1);
-        body_.draw(ren_, "Into " + body_.fit(confirm_into_, 15, kCw - 40, 3), 15, t_.accent, kCx, std::min(216 + th + 10, 312), -1);
+        body_.draw(ren_, (confirm_in_place_ ? "Played from " : "Into ") + body_.fit(confirm_into_, 15, kCw - 40, 3), 15, t_.accent, kCx,
+                   std::min(216 + th + 10, 312), -1);
         if (!status_.empty()) body_.draw_wrapped(ren_, status_, 15, status_good_ ? t_.good : t_.bad, kCx, 396, kCw, -1);
         break;
       }
@@ -904,7 +914,9 @@ void Screen::activate(int id) {
       const auto found = found_;
       w->sub = !downloaded_.empty() ? download_sub() : "From " + found->path;
       // The same install as --serve's (setup_ops.cpp): the recipe into out_dir, then the record of the files.
-      start_work(std::move(w), [found, g = g_, into = into_, o = o_](const ProgressFn& f) { return detail::install(g, *found, into, o, f); });
+      start_work(std::move(w), [found, g = g_, into = into_, o = o_, downloaded = !downloaded_.empty()](const ProgressFn& f) {
+        return detail::install(g, *found, into, o, f, downloaded);
+      });
       break;
     }
     case kCancel:

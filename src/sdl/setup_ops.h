@@ -27,7 +27,13 @@ InstallResult look(const Game& g, const std::string& path, const std::string& fi
 // The game's files for an install: `folder`/install for a picked game folder, else `default_out`.
 std::string out_dir(const std::string& folder, const std::string& default_out);
 
-// Installs `found` (the folder claimed for the game first when one was picked).
-InstallResult install(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, const ProgressFn& progress);
+// Where `found` is played from where it is (Game::in_place; the game's own copy, default_out, always), or "" when it
+// is copied: always "" for a download's find (`downloaded`) or when the player picked `folder` to copy into.
+std::string in_place_dir(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, bool downloaded = false);
+
+// Installs `found` (the folder claimed for the game first when one was picked); a copy read in place (in_place_dir)
+// is used as it is: nothing copied, claimed or recorded.
+InstallResult install(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, const ProgressFn& progress,
+                      bool downloaded = false);
 
 }  // namespace rekit::sdl::detail

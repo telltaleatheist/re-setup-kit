@@ -777,6 +777,36 @@ The launcher contract: `--setup --look <pick>` answers `in_place: true` with
 up at once, with no INSTALL step. A disc, image or download answers `ok` with
 `into: <L>/install`.
 
+**One rule, the game's** (2026-11-28): `Game::in_place(found)` returns the
+folder (or file) a find is read from where it is, or "" when it is copied.
+`--look`'s `in_place` and `where`, the confirm screen's words ("Played from"
+for a copy read in place, "Into" for one copied) and the install
+(`detail::install`, used by the screen's GO and by `--install`) all ask the
+same `detail::in_place_dir`. It is never asked for a download's find (a
+temporary folder) or when the player picked a folder to copy into. The game's
+own copy (`default_out`) is always used where it is, as before. A copy read in
+place is not claimed and gets no record (`rebuild-files.sha256`) from the kit:
+nothing is written into it.
+
+### The mark (2026-11-28)
+
+`rebuild-game-folder.txt` says which game's folder L is. It is written by
+`claim_game_folder` (a new or empty folder), by `mark_game_folder` (a folder
+that already holds the game's program, which it judges itself: with a
+`rebuild-files.sha256`, only the files that record names, the `stay` entries
+and the kit's own files; without one, only the `stay` entries and the kit's
+own files; never a drive's top, a home folder or its Desktop, Documents or
+Downloads, nor a folder carrying another game's mark), by a Setup's `[Code]`
+and by the launcher.
+
+**A mark never licenses a delete.** It decides where a game's files go and
+which folder `game_location` names, nothing more. Removal code deletes only
+what it installed: an install's own marker file inside a folder it made
+(`swap_in_folder`, `clear_stale_old`'s `.old`), the program's own file and the
+manifest's check (`foreign_files`) for a folder update, or a Setup's own file
+record. Checked 2026-11-28: no `remove_all` or delete in the kit is gated on the
+game-folder mark.
+
 ### How it is built (2026-11-28)
 
 - `rekit/family_root.h`: the record (`read_family_root`, `write_family_root`),
@@ -794,6 +824,11 @@ up at once, with no INSTALL step. A disc, image or download answers `ok` with
     that folder.
 - A game sets `UpdateRecipe::kind` to its kind so the catalog's name for that
   kind is used.
+- `rekit/game_folder.h`: `mark_game_folder` for a package's own folder once the
+  original's files are set up in its `install/` (The mark, above), so no game
+  writes the mark's words itself.
+- `rekit/sdl/setup_screen.h`: `Game::in_place`, the game's read-in-place rule
+  (A player's own copy is read where it is).
 
 ### Release file names from the signed catalog
 

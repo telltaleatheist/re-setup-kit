@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 
 // Where a game goes (from mw3-re's sdl_games and sdl_install, its "Where a game goes"): each game has a folder of its
 // own that the player may pick, holding its program and its game files (<folder>/install); saves and settings stay
@@ -21,6 +22,17 @@ std::string game_folder_in(const std::string& picked, const std::string& key, co
 // missing or empty, made, given the games folder's mark and the game's. A folder holding anything else, or another
 // game's, is refused (false, `error` in plain words) and nothing is written.
 bool claim_game_folder(const std::string& dir, const std::string& key, std::string* error);
+
+// A folder that already holds the game's program, judged the game's by what it holds (game_location: a package's
+// own folder), given the game's mark: true when it carries this game's mark already or it was written. The folder
+// is judged here, never on the caller's word: with a rebuild-files.sha256, only the files it names, what `stay` lists
+// and the kit's own (foreign_files); without one, only what `stay` lists and the kit's own. Refused (false, `error`):
+// a missing folder, a drive's top, a home folder or its Desktop, Documents or Downloads, another game's mark, a
+// stranger file or a part that can't be read. The mark only says which game's folder this is: nothing is ever deleted
+// on its word (DESIGN.md, The mark).
+bool mark_game_folder(const std::string& dir, const std::string& key,
+                      const std::vector<std::string>& stay = {"install", "music", "video", "rebuild-game-folder.txt", "rebuild-games.txt"},
+                      std::string* error = nullptr);
 
 // Where a game's music and converted movies go: the folder above its install when that folder carries a game's
 // mark (a picked game folder), else the user folder.

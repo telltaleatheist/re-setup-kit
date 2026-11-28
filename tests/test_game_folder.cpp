@@ -2,10 +2,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <cstdlib>
 #include <string>
 
 #include "check.h"
 #include "rekit/game_folder.h"
+#include "rekit/manifest.h"
 
 namespace fs = std::filesystem;
 
@@ -88,4 +90,85 @@ TEST(game_folder_media_beside_a_marked_install) {
   EXPECT(rekit::media_dir((game / "install").string(), user.string()) == game.string());
   EXPECT(rekit::media_dir((user / "install").string(), user.string()) == user.string());
   EXPECT(rekit::media_dir("", user.string()) == user.string());
+}
+
+namespace {
+// HOME (and USERPROFILE) set for one test, put back after.
+struct Home {
+  std::string old_home, old_profile;
+  bool had_home = false, had_profile = false;
+  static void set(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value ? value : "");
+#else
+    if (value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+  }
+  explicit Home(const std::string& to) {
+    if (const char* h = std::getenv("HOME")) had_home = true, old_home = h;
+    if (const char* p = std::getenv("USERPROFILE")) had_profile = true, old_profile = p;
+    set("HOME", to.c_str()), set("USERPROFILE", to.c_str());
+  }
+  ~Home() {
+    set("HOME", had_home ? old_home.c_str() : nullptr);
+    set("USERPROFILE", had_profile ? old_profile.c_str() : nullptr);
+  }
+};
+}  // namespace
+
+// A package's own folder, the game's by what it holds, given the mark: with its record, only the files it names and
+// what stays; without one, only what stays. The mark's words are claim_game_folder's.
+TEST(game_folder_mark_a_package_folder) {
+  std::string error;
+  const fs::path pkg = folder("mark/Demo Game");
+  put(pkg / "demo.exe", "program"), put(pkg / "data" / "a.json", "{}");
+  std::string why;
+  EXPECT(rekit::write_manifest(pkg.string(), {}, nullptr, &why));
+  put(pkg / "install" / "GAME.DAT", "the original's");
+  EXPECT(rekit::mark_game_folder(pkg.string(), "demo", {"install"}, &error) && error.empty());
+  EXPECT(read(pkg / rekit::kGameFolderMark).find("\ngame=demo\n") != std::string::npos);
+  EXPECT(!fs::exists(pkg / (std::string(rekit::kGameFolderMark) + ".new")));
+  EXPECT(rekit::mark_game_folder(pkg.string(), "demo", {"install"}, &error));  // again: already this game's
+  const fs::path appimage = folder("mark/BattleTech/Demo Game");  // no record: install/ only
+  put(appimage / "install" / "GAME.DAT", "x");
+  EXPECT(rekit::mark_game_folder(appimage.string(), "demo", {"install"}, &error));
+  const fs::path claimed = folder("mark/claimed");
+  EXPECT(rekit::claim_game_folder(claimed.string(), "demo", &error));
+  const std::string words = read(claimed / rekit::kGameFolderMark);
+  EXPECT(read(pkg / rekit::kGameFolderMark) == words);
+}
+
+// Break tests: nothing is marked that isn't plainly the game's.
+TEST(game_folder_mark_refuses_what_is_not_ours) {
+  std::string error;
+  const fs::path stranger = folder("mark-refuse/stranger");
+  put(stranger / "demo.exe", "program");
+  std::string why;
+  EXPECT(rekit::write_manifest(stranger.string(), {}, nullptr, &why));
+  put(stranger / "letter.txt", "the player's");
+  EXPECT(!rekit::mark_game_folder(stranger.string(), "demo", {"install"}, &error) && error.find("letter.txt") != std::string::npos);
+  EXPECT(!fs::exists(stranger / rekit::kGameFolderMark));
+  const fs::path loose = folder("mark-refuse/loose");  // no record, a stranger beside install/
+  put(loose / "install" / "GAME.DAT", "x"), put(loose / "photo.jpg", "x");
+  error.clear();
+  EXPECT(!rekit::mark_game_folder(loose.string(), "demo", {"install"}, &error) && !fs::exists(loose / rekit::kGameFolderMark));
+  const fs::path other = folder("mark-refuse/other");
+  put(other / rekit::kGameFolderMark, "game=other\n");
+  error.clear();
+  EXPECT(!rekit::mark_game_folder(other.string(), "demo", {"install"}, &error) && error.find("another game's") != std::string::npos);
+  EXPECT(read(other / rekit::kGameFolderMark) == "game=other\n");
+  error.clear();
+  EXPECT(!rekit::mark_game_folder(folder("mark-refuse/missing"), "demo", {"install"}, &error) && !error.empty());
+  error.clear();
+  EXPECT(!rekit::mark_game_folder(fs::path(folder("x")).root_path().string(), "demo", {"install"}, &error) && !error.empty());
+  // A home folder and its Desktop, Documents and Downloads, even holding only what stays.
+  const fs::path home = folder("mark-refuse/home");
+  Home h(home.string());
+  for (const fs::path& d : {home, home / "Desktop", home / "Documents", home / "Downloads"}) {
+    put(d / "install" / "GAME.DAT", "x");
+    error.clear();
+    EXPECT(!rekit::mark_game_folder(d.string(), "demo", {"install", "Desktop", "Documents", "Downloads"}, &error) &&
+           error.find("never made a game's folder") != std::string::npos && !fs::exists(d / rekit::kGameFolderMark));
+  }
 }

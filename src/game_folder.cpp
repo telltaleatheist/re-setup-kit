@@ -1,8 +1,12 @@
 #include "rekit/game_folder.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+
+#include "rekit/update.h"
 
 namespace fs = std::filesystem;
 
@@ -18,6 +22,8 @@ bool write_text(const fs::path& p, const std::string& text) {
   f << text;
   return static_cast<bool>(f);
 }
+const char* const kMarkWords = "# A game's folder, made by a rebuild's launcher or the game's setup: its program and its game files.\n";
+
 bool marked_for(const fs::path& dir, const std::string& key) {
   std::error_code ec;
   const fs::path mark = dir / kGameFolderMark;
@@ -55,9 +61,67 @@ bool claim_game_folder(const std::string& dir, const std::string& key, std::stri
   if (fs::exists(dir, ec) && !(fs::is_directory(dir, ec) && fs::is_empty(dir, ec)))
     return *error = dir + " holds files that are not this game's: pick an empty folder", false;
   if (!own_root(dir, error)) return false;  // new or empty: the games folder's mark first
-  if (!write_text(mark, "# A game's folder, made by a rebuild's launcher or the game's setup: its program and its game files.\ngame=" +
-                            key + "\n"))
+  if (!write_text(mark, std::string(kMarkWords) + "game=" + key + "\n"))
     return *error = dir + " could not be written to", false;
+  return true;
+}
+
+namespace {
+
+// A folder no game's mark ever goes in: a drive's top, a home folder, and a home's Desktop, Documents or Downloads.
+bool never_marked(const fs::path& dir) {
+  std::error_code ec;
+  const fs::path d = fs::weakly_canonical(dir, ec).lexically_normal();
+  if (d.empty() || d == d.root_path() || !d.has_relative_path()) return true;
+  for (const char* name : {"HOME", "USERPROFILE"}) {
+    const char* home = std::getenv(name);
+    if (!home || !*home) continue;
+    const fs::path h = fs::weakly_canonical(fs::path(home), ec).lexically_normal();
+    for (const fs::path& no : {h, h / "Desktop", h / "Documents", h / "Downloads"})
+      if (fs::equivalent(no, d, ec) || no == d) return true;
+  }
+  return false;
+}
+
+bool kit_file(const std::string& n) {
+  return n == kGameFolderMark || n == kGamesFolderMark || n == "rebuild-game.txt" || n == ".DS_Store" ||
+         (n.rfind("rekit-", 0) == 0 && n.size() > 4 && n.compare(n.size() - 4, 4, ".txt") == 0);
+}
+
+}  // namespace
+
+bool mark_game_folder(const std::string& dir, const std::string& key, const std::vector<std::string>& stay, std::string* error) {
+  std::string ignored;
+  std::string& why = error ? *error : ignored;
+  std::error_code ec;
+  const fs::path d(dir);
+  if (dir.empty() || !fs::is_directory(d, ec)) return why = dir + " is not a folder", false;
+  if (never_marked(d)) return why = dir + " is never made a game's folder", false;
+  if (fs::is_regular_file(d / kGameFolderMark, ec))
+    return marked_for(d, key) || (why = dir + " is another game's folder", false);
+  bool no_manifest = false, unseen = false;
+  const std::vector<std::string> other = foreign_files(dir, stay, 1, &no_manifest, &unseen);
+  if (unseen) return why = "part of " + dir + " can't be read", false;
+  if (no_manifest) {  // no record of the package's files: only what stays with a game, and the kit's own
+    for (auto it = fs::directory_iterator(d, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      const std::string n = it->path().filename().string();
+      if (!kit_file(n) && std::find(stay.begin(), stay.end(), n) == stay.end())
+        return why = dir + " holds files that are not the game's (" + n + ")", false;
+    }
+    if (ec) return why = "part of " + dir + " can't be read", false;
+  } else if (!other.empty()) {
+    return why = dir + " holds files that are not the game's (" + other.front() + ")", false;
+  }
+  const fs::path tmp = d / (std::string(kGameFolderMark) + ".new");
+  if (!write_text(tmp, std::string(kMarkWords) + "game=" + key + "\n")) {
+    fs::remove(tmp, ec);
+    return why = dir + " could not be written to", false;
+  }
+  fs::rename(tmp, d / kGameFolderMark, ec);
+  if (ec) {
+    fs::remove(tmp, ec);
+    return why = dir + " could not be written to", false;
+  }
   return true;
 }
 

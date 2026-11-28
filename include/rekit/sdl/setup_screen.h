@@ -101,6 +101,11 @@ struct Game {
   // converted movies) into `media_dir`. Runs on a worker thread.
   std::function<InstallResult(const Found&, const std::string& out_dir, const std::string& media_dir, const ProgressFn&)>
       install;
+  // A player's own installed copy is played where it is (DESIGN.md, A player's own copy is read where it is): the
+  // folder (or file) a find is read from in place, or "" when it is copied (a disc, an image, an archive). One rule for
+  // --look's in_place, the screen's words and the install. Never asked for a download's find, nor when the player
+  // picked a folder to copy into. The game's own copy (default_out) is always used where it is. Null: only that one.
+  std::function<std::string(const Found&)> in_place;
   // Where music and converted movies go for an install; null: media_dir() (game_folder.h).
   std::function<std::string(const std::string& install, const std::string& user_folder)> media;
   // A launcher's extras, served only (setup_serve.h; 2026-11-25). Null: the game does not answer that ask. Each runs on

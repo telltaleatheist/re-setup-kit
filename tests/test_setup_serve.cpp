@@ -26,6 +26,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/sdl/setup_serve.h"
 #include "rekit/status.h"
+#include "../src/sdl/setup_ops.h"
 
 namespace fs = std::filesystem;
 using rekit::SetupMessage;
@@ -167,6 +168,46 @@ TEST(setup_is_served_without_a_screen) {
   put(fs::path(tmp("theirs")) / "letter.txt", "x");
   const Served t = ask(g, {"--install", tmp("copy"), "--folder", tmp("theirs")}, tmp("user3"));
   EXPECT(!t.last.ok && t.r.exit == rekit::kSetupFailed && !fs::exists(fs::path(tmp("theirs")) / "install", ec) && installs == 2);
+}
+
+// A player's own copy read where it is (Game::in_place, DESIGN.md, A player's own copy is read where it is): --look
+// says so with the folder it is read from, --install uses it there (nothing copied or claimed), the same rule; a disc's
+// copy (here a folder the game's rule calls one), a pick of a folder to copy into and a download's find are copied.
+TEST(setup_served_reads_a_players_copy_in_place) {
+  std::error_code ec;
+  fs::remove_all(tmp(""), ec);
+  int installs = 0;
+  Game g = demo(&installs);
+  g.in_place = [](const rekit::Found& f) {  // the game's rule: a plain folder is read in place; a "disc" is copied
+    std::error_code e;
+    return fs::is_directory(f.path, e) && fs::path(f.path).filename() != "disc" ? f.path : std::string();
+  };
+  put(fs::path(tmp("mine")) / "demo.dat", "DEMO v2");
+  put(fs::path(tmp("disc")) / "demo.dat", "DEMO v2");
+  const Served l = ask(g, {"--look", tmp("mine")});
+  EXPECT(l.last.ok && l.last.in_place && l.last.where == tmp("mine") && l.last.into.empty() && l.r.install_dir == tmp("mine"));
+  const Served i = ask(g, {"--install", tmp("mine")});
+  EXPECT(i.last.ok && i.last.where == l.last.where && i.r.install_dir == tmp("mine") && installs == 0);
+  EXPECT(!fs::exists(tmp("user") + "/install", ec) && !fs::exists(fs::path(tmp("mine")) / rekit::kFilesManifest, ec));
+  EXPECT(i.last.summary.find("played where it is") != std::string::npos);
+  // The disc: --look offers the copy into the game's place, and --install makes it.
+  const Served dl = ask(g, {"--look", tmp("disc")});
+  EXPECT(dl.last.ok && !dl.last.in_place && dl.last.into == (fs::path(tmp("user")) / "install").string());
+  const Served di = ask(g, {"--install", tmp("disc")});
+  EXPECT(di.last.ok && di.last.where == dl.last.into && installs == 1);
+  // A folder picked to copy into: copied, whatever the rule.
+  const Served f = ask(g, {"--install", tmp("mine"), "--folder", tmp("drive/Demo Game")}, tmp("user2"));
+  EXPECT(f.last.ok && f.last.where == (fs::path(tmp("drive/Demo Game")) / "install").make_preferred().string() && installs == 2);
+  // A download's find is never read in place (it is in a temporary folder), with the same rule.
+  rekit::Found found;
+  found.kind = rekit::Found::kInstall, found.on_disk = true, found.path = tmp("mine");
+  SetupOptions o;
+  o.user_folder = tmp("user"), o.default_out = (fs::path(tmp("user")) / "install").string();
+  EXPECT(rekit::sdl::detail::in_place_dir(g, found, "", o, false) == tmp("mine"));
+  EXPECT(rekit::sdl::detail::in_place_dir(g, found, "", o, true).empty());
+  EXPECT(rekit::sdl::detail::in_place_dir(g, found, tmp("drive/Demo Game"), o, false).empty());
+  g.in_place = nullptr;  // a game without the rule: as before, only its own copy
+  EXPECT(rekit::sdl::detail::in_place_dir(g, found, "", o, false).empty());
 }
 
 #if !defined(_WIN32)  // stdin as a pipe

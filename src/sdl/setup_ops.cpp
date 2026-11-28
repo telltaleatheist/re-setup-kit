@@ -146,9 +146,23 @@ std::string out_dir(const std::string& folder, const std::string& default_out) {
   return folder.empty() ? default_out : (fs::path(folder) / "install").make_preferred().string();
 }
 
-InstallResult install(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, const ProgressFn& progress) {
+std::string in_place_dir(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, bool downloaded) {
+  std::error_code ec;
+  if (found.kind != Found::kInstall) return "";
+  if (found.on_disk && !o.default_out.empty() && fs::equivalent(found.path, o.default_out, ec)) return found.path;
+  if (downloaded || !folder.empty() || !g.in_place) return "";
+  return g.in_place(found);
+}
+
+InstallResult install(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, const ProgressFn& progress,
+                      bool downloaded) {
   InstallResult r;
   std::string error;
+  if (const std::string own = in_place_dir(g, found, folder, o, downloaded); !own.empty()) {
+    r.ok = true, r.install_dir = own;
+    r.summary = g.title + " is set up: your copy in " + own + " is played where it is. Nothing is copied or written into it.";
+    return r;
+  }
   if (!g.install) return r.summary = "Nothing was copied: this game cannot install from here.", r;
   if (!folder.empty() && !claim_game_folder(folder, g.folder_key, &error)) return r.summary = "Nothing was copied: " + error + ".", r;
   const std::string out = out_dir(folder, o.default_out);

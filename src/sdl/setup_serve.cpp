@@ -138,12 +138,13 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
   std::error_code ec;
   if (r.ok) {
     m.words = detail::found_words(g, found), m.path = found.path;
-    m.in_place = found.kind == Found::kInstall && found.on_disk && !o.default_out.empty() && fs::equivalent(found.path, o.default_out, ec);
-    if (m.in_place) {
-      m.where = result.install_dir = found.path;
-    } else if (install) {
+    const std::string own = detail::in_place_dir(g, found, folder, o);  // one rule with the screen and the install
+    m.in_place = !own.empty();
+    if (install) {  // a copy read in place comes back from the install as it is, with its words
       r = detail::install(g, found, folder, o, progress(0.1, 0.9));
       if (r.ok) m.where = result.install_dir = r.install_dir;
+    } else if (m.in_place) {
+      m.where = result.install_dir = own;
     } else {
       m.into = detail::out_dir(folder, o.default_out);
     }
