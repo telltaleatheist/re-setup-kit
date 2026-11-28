@@ -699,6 +699,24 @@ The launcher contract: `--setup --look <pick>` answers `in_place: true` with
 up at once, with no INSTALL step. A disc, image or download answers `ok` with
 `into: <L>/install`.
 
+### How it is built (2026-11-28)
+
+- `rekit/family_root.h`: the record (`read_family_root`, `write_family_root`),
+  `default_family_root`, `family_root` (the record with its fallbacks) and
+  `may_record_run` (the BattleTech-parent rule).
+- `rekit/game_location.h`: `game_location` (returns L, or "" with `why` for the
+  user folder, and `move_mac_app` for a loose app), `move_mac_app_into`.
+- `rekit/sdl/update.h`:
+  - `move_loose_mac_app_at_start`, which a game calls first thing; true means
+    it was moved and started again from its new place, and this run quits.
+    An in-game update restarts the app where it was, so the move happens at
+    that restart: one path for both.
+  - `setup_move_dir` with `UpdateSource::game_name` and `old_defaults`: the
+    Setup update's `/DIR` for an old-default copy, restarting the program from
+    that folder.
+- A game sets `UpdateRecipe::kind` to its kind so the catalog's name for that
+  kind is used.
+
 ### Release file names from the signed catalog
 
 Released kits ask for one exact name: the game's built-in `UpdateRecipe::file`,
