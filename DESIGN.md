@@ -324,7 +324,11 @@ flow.
   - `user_folder_name`: its user folder in the family settings root;
   - `find()`: where its files are now, or "". The game looks wherever that
     game's files may be: the saved and given paths, the family root's marked
-    game folders' `install/`, the user folders' `install/`;
+    game folders' `install/`, the user folders' `install/`. The kit then also
+    looks in that game's own two places below (`<root>/<folder_name>/install`
+    and its user folder's `install/`) before any download, so a copy made
+    earlier by that game's own setup, the launcher or an earlier run is
+    always reused, never downloaded twice;
   - `accept(pick, &why)`: whether a picked folder is a copy it reads;
   - `install(found, out, progress)`: that game's own installer, for a disc,
     image or download (the game's code for that game, as its served
@@ -352,8 +356,31 @@ flow.
     someone else's files, they go into that game's user folder's `install/`
     (`<family settings root>/<user_folder_name>/install`), where its setup
     looked before the family folder.
-  - Each install writes `rebuild-files.sha256` and `rebuild-source.txt`. The
-    game itself never writes into another game's folder in any other way.
+  - **Atomic, and one writer wins.** The kit claims the place by making
+    `<L>/install.part` (a single `mkdir`, so two writers can't both succeed)
+    with its mark, the writer's process id and the time inside. The
+    installer fills `<L>/install.part/install`, and when that is whole it is
+    renamed to `<L>/install`. A rename over an `install/` that holds files
+    fails, and the writer then re-finds.
+    - A writer that finds a non-empty `install/`, a `.part` without the
+      kit's mark (another setup's), or a marked `.part` whose process is
+      still running, writes nothing and re-finds. A marked `.part` whose
+      process is gone is a killed try: it is cleared and made again.
+  - **Who relies on it.** Each install the kit makes for another game
+    writes `rebuild-files.sha256`, `rebuild-source.txt` and
+    `rebuild-users.txt` (one line per game that relies on these files:
+    `mw1`). That game's uninstall question and the launcher's remove read
+    it to name the other games that use these files ("MechWarrior 1 Remake
+    uses these files too"; the answer still defaults to No). The game never
+    writes into another game's folder in any other way, and never into a
+    copy it found.
+  - **Scope.** The needs go into the same scope as the game's own install:
+    a run for one user uses that user's family root, and never writes into
+    an all-users root (a recorded root with `scope=all`, or one it cannot
+    write). It never asks for rights; it falls back to the user folder.
+  - **On a Mac** such a folder holds only `install/` and the mark. When that
+    game's app is later dragged in or moved there (`move_mac_app_into`), the
+    folder is its own: marked for its key.
 - **The window, only after a failure or NOT NOW.** It opens on a section
   WHAT <GAME> NEEDS with one row each: the game's own files first, then each
   need.
@@ -375,7 +402,12 @@ flow.
   - NOT NOW, a download failure and a mismatch each open the rows with RETRY first;
   - a pick is read in place, or installed when it is a disc or download;
   - PLAY stays off until every row is found;
-  - a found copy is never copied.
+  - a found copy is never copied;
+  - two writers: the second writes nothing and re-finds, and a killed
+    try's `.part` is cleared;
+  - the users record is written;
+  - a per-user run never writes into an all-users root;
+  - a Mac app moves into a folder made this way.
 
 ## Signed data (2026-11-26)
 
