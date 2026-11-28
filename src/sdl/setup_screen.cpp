@@ -899,7 +899,9 @@ void Screen::ask_needs(const std::vector<size_t>& rows, bool then_get) {
                                   [&](const std::string& a) { return !allow_file_ || a.rfind("file:///", 0) != 0; }),
                    catalogs.end());
   if (catalogs.empty() || g_.catalog_keys.empty()) {
-    for (size_t i : rows) rows_[i].why = "not found on this computer, and this game names no download for it";
+    const bool test = !g_.original_catalogs.empty() && !g_.catalog_keys.empty();  // only a test run's filter emptied them
+    for (size_t i : rows)
+      rows_[i].why = test ? "not found on this computer (no download in a test run)" : "not found on this computer, and this game names no download for it";
     return say("needs: no catalog asked");
   }
   std::string error;
