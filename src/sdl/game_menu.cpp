@@ -406,7 +406,28 @@ struct GameMenu::Impl {
          hint_on = notice = false;
     hot = kNav + page, dirty = true;
     if (h.pause) h.pause();
+    let_mouse_go();
     log("menu: open (" + std::string(kPageNames[page]) + ")");
+  }
+  // The pointer shown and the mouse let go while the menu is up, whatever the game did with them (2026-11-28: Revenge
+  // hides the cursor to draw its own, and the menu had none); put back as they were before the game's resume.
+  bool had_cursor = true, had_relative = false, mouse_let_go = false;
+  void let_mouse_go() {
+    if (mouse_let_go) return;
+    mouse_let_go = true;
+    had_cursor = SDL_CursorVisible();
+    had_relative = h.window && SDL_GetWindowRelativeMouseMode(h.window);
+    if (had_relative) SDL_SetWindowRelativeMouseMode(h.window, false);
+    if (!had_cursor) SDL_ShowCursor();
+    if (had_relative || !had_cursor)
+      log(std::string("menu: the mouse let go (") + (had_relative ? "relative" : "absolute") + ", cursor " +
+          (had_cursor ? "shown" : "hidden") + " before)");
+  }
+  void give_mouse_back() {
+    if (!mouse_let_go) return;
+    mouse_let_go = false;
+    if (!had_cursor) SDL_HideCursor();
+    if (had_relative && h.window) SDL_SetWindowRelativeMouseMode(h.window, true);
   }
   void hide() {
     if (!open) return;
@@ -418,6 +439,7 @@ struct GameMenu::Impl {
     eat_keys.insert(menu_keys.begin(), menu_keys.end()), eat_mouse.insert(menu_mouse.begin(), menu_mouse.end());
     eat_pad.insert(menu_pad.begin(), menu_pad.end());
     menu_keys.clear(), menu_mouse.clear(), menu_pad.clear();
+    give_mouse_back();
     if (h.resume) h.resume();
     log("menu: closed");
     if (pending_entry >= 0 && pending_entry < static_cast<int>(h.entries.size())) {

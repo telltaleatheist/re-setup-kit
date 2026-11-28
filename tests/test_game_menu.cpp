@@ -964,3 +964,27 @@ TEST(game_menu_files_note_without_change) {
   std::printf("  pixels the note changes: %zu without CHANGE, %zu with it\n", noted, ignored);
   EXPECT(noted > 500 && ignored == 0);
 }
+
+// A game that hides the cursor (Revenge draws its own) gets it shown while the menu is up and hidden again after;
+// a game whose pause already shows it is left alone (2026-11-28: no pointer over Revenge's menu).
+TEST(game_menu_shows_the_cursor_the_game_hid) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  Host host;
+  GameMenu m(host.hooks(), {});
+  SDL_HideCursor();
+  const bool before = SDL_CursorVisible();
+  m.show();
+  const bool open = SDL_CursorVisible();
+  m.hide();
+  const bool after = SDL_CursorVisible();
+  SDL_ShowCursor();
+  m.show();
+  const bool shown_open = SDL_CursorVisible();
+  m.hide();
+  const bool shown_after = SDL_CursorVisible();
+  std::printf("  hidden by the game: %d, menu up %d, closed %d; shown by the game: up %d, closed %d\n", before, open, after,
+              shown_open, shown_after);
+  EXPECT(!before && open && !after && shown_open && shown_after);
+  EXPECT(std::find(host.log.begin(), host.log.end(), "menu: the mouse let go (absolute, cursor hidden before)") != host.log.end());
+}
