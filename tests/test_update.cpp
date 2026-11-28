@@ -1,5 +1,8 @@
 // The update engine's logic (rekit/update.h): the catalog's homes, a releases list judged for a game, the sums, the
 // swap, the unpack, the Windows helper scripts, the choices file, the note and the count's address. No network.
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -151,6 +154,27 @@ TEST(update_unpacks_a_release) {
   put(dir / "junk.zip", "not an archive");
   EXPECT(!rekit::unpack_release((dir / "junk.zip").string(), (dir / "out4").string(), &error) && !fs::exists(dir / "out4"));
 }
+
+#if !defined(_WIN32)
+// A release tarball's shape (2026-11-28: a dotted top folder left the program without its execute bit, so the restart
+// after a Linux folder update did nothing): what the tar marks runnable is, by name too (no '.', a library); the rest not.
+TEST(update_unpack_keeps_the_execute_bit) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-unpack-exec";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  std::string error;
+  const std::string top = "Game-Rebuild-chi-v1.1.3-linux-x86_64/";
+  put(dir / "release.tar", write_archive("pax", {{top + "chi", "elf"}, {top + "tool.sh", "sh"}, {top + "libSDL3.so.0", "so"},
+                                                 {top + "assets/badge.png", "png"}, {top + "readme.txt", "r"}},
+                                         {top + "tool.sh"}));
+  EXPECT(rekit::unpack_release((dir / "release.tar").string(), (dir / "out").string(), &error));
+  const auto runs = [&](const char* name) { return access((dir / "out" / name).c_str(), X_OK) == 0; };
+  std::printf("  runnable: chi %d, tool.sh %d, libSDL3.so.0 %d; not: badge.png %d, readme.txt %d\n", runs("chi"), runs("tool.sh"),
+              runs("libSDL3.so.0"), runs("assets/badge.png"), runs("readme.txt"));
+  EXPECT(runs("chi") && runs("tool.sh") && runs("libSDL3.so.0") && !runs("assets/badge.png") && !runs("readme.txt"));
+  fs::remove_all(dir);
+}
+#endif
 #endif
 
 TEST(update_windows_scripts) {

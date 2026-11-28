@@ -22,8 +22,8 @@ namespace {
 
 using Files = std::map<std::string, std::string>;  // path -> bytes
 
-// `files` written in `format` ("zip", "7zip", "iso9660") into memory.
-inline std::string write_archive(const char* format, const Files& files) {
+// `files` written in `format` ("zip", "7zip", "iso9660", "pax") into memory; the paths in `runnable` get mode 0755.
+inline std::string write_archive(const char* format, const Files& files, const std::vector<std::string>& runnable = {}) {
   archive* a = archive_write_new();
   archive_write_set_format_by_name(a, format);
   if (std::strcmp(format, "7zip") == 0) archive_write_set_format_option(a, "7zip", "compression", "lzma2");
@@ -35,7 +35,7 @@ inline std::string write_archive(const char* format, const Files& files) {
     archive_entry_set_pathname(e, path.c_str());
     archive_entry_set_size(e, static_cast<la_int64_t>(data.size()));
     archive_entry_set_filetype(e, AE_IFREG);
-    archive_entry_set_perm(e, 0644);
+    archive_entry_set_perm(e, std::find(runnable.begin(), runnable.end(), path) != runnable.end() ? 0755 : 0644);
     archive_write_header(a, e);
     archive_write_data(a, data.data(), data.size());
     archive_entry_free(e);

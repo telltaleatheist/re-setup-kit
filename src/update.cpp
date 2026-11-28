@@ -344,7 +344,10 @@ bool unpack_release(const std::string& archive, const std::string& to, std::stri
     if (!f) return fail("a file could not be written: " + rel);
     f.close();
 #if !defined(_WIN32)
-    if (rel.find('/') == std::string::npos || rel.rfind(".so") != std::string::npos || rel.find('.') == std::string::npos)
+    // Runnable when the archive says so, else by its name: no '.', or a library (2026-11-28: the whole path was judged,
+    // so a top folder like Game-v1.1.3-linux-x86_64/ left the program without its execute bit).
+    const std::string name = fs::path(rel).filename().string();
+    if ((e.mode > 0 && (e.mode & 0111) != 0) || name.find('.') == std::string::npos || name.find(".so") != std::string::npos)
       fs::permissions(out, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
 #endif
     ++files;

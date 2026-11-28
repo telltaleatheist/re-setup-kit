@@ -321,6 +321,9 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       const bool ok = swap_in(fresh.string(), target.string(), marker, &why);
       fs::remove_all(fresh, ec);
       if (!ok) return r.words = "The update could not be put in place: " + why, r;
+      // The new program must run before the restart asks it to (2026-11-28: one without its execute bit did nothing).
+      fs::permissions(self, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
+      if (access(self.c_str(), X_OK) != 0) return r.words = "The update is in place, but " + self + " cannot be run: start it yourself after chmod +x.", r;
       restart = {self};
       break;
     }
