@@ -35,6 +35,7 @@
 
 #include "rekit/sdl/theme.h"
 #include "rekit/search.h"
+#include "rekit/shared_original.h"
 #include "rekit/sources.h"
 #include "rekit/status.h"
 
@@ -120,6 +121,11 @@ struct Game {
   // once, and deleted after. No address, no key or no entry key: none asked for. A test run (RE_KIT_TEST=1) asks none.
   std::vector<std::string> original_catalogs, catalog_keys;
   std::string original_key;
+  // The files each of those sources unpacks to (rekit/shared_original.h; parse_source_files of the list
+  // tools/source_files.py writes; DESIGN.md, Original files two games share are fetched once): before downloading a
+  // source the catalog offers, another family game's install made from it is copied instead, each file checked
+  // against this list and the result against `rules`. An install from that source records it. Empty: never copied.
+  std::vector<SourceFiles> source_files;
   // This program's version or release tag ("v1.7.0", "pm-v1.3.0"), for a catalog's "compact" sources that only a game
   // from some version on reads (read_original's game_min); "": those are passed over.
   std::string version;

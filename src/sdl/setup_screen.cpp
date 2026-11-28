@@ -60,7 +60,7 @@ struct Work {
   InstallResult result;
   std::atomic<bool> cancel{false}, done{false};
   std::string title, sub;  // what it is, and what it works on (a download's source and size, a copy's folder)
-  enum Kind { kLook, kInstall, kDownload } kind = kLook;
+  enum Kind { kLook, kInstall, kDownload, kShared } kind = kLook;
   ~Work() {
     cancel = true;
     if (th.joinable()) th.join();
@@ -135,6 +135,7 @@ class Screen {
   void offer_download();
   void drop_download();
   void start_download();
+  bool start_shared_copy();
   void start_work(std::unique_ptr<Work> w, std::function<InstallResult(const ProgressFn&)> op);
   void to_small();
   void to_full(const std::string& status, bool good);
@@ -172,6 +173,7 @@ class Screen {
   bool searched_ = false, use_found_ = false, looking_found_ = false;
   // USE MY OWN COPY INSTEAD pressed in the small window: what it works on stops, and the setup window opens.
   bool own_copy_ = false;
+  bool shared_tried_ = false;  // the shared copy asked for once (start_shared_copy)
   std::unique_ptr<Work> work_;
   std::shared_ptr<Found> found_;
   std::string found_name_, found_sub_, words_, into_, confirm_text_, confirm_into_;
@@ -661,6 +663,7 @@ void Screen::drop_download() {
 }
 
 void Screen::start_download() {
+  if (start_shared_copy()) return;
   std::string error;
   if (original_dir_.empty() && (original_dir_ = original_dir(o_.temp_dir, g_.id, &error)).empty()) {
     say("original: not downloaded: %s", error);
@@ -678,6 +681,52 @@ void Screen::start_download() {
   const std::string dir = original_dir_;
   const bool allow = allow_file_;
   start_work(std::move(w), [sources, dir, allow](const ProgressFn& f) { return fetch_original(sources, dir, allow, f); });
+}
+
+// Before the first download, another family game's install made from one of the offered sources, copied and checked
+// (rekit/shared_original.h); true when that copy has started. Tried once a screen.
+bool Screen::start_shared_copy() {
+  if (shared_tried_ || g_.source_files.empty()) return false;
+  shared_tried_ = true;
+  std::vector<SourceFiles> lists;
+  for (const SourceFiles& l : g_.source_files)
+    for (const OriginalSource& o : offer_)
+      if (o.sha256 == l.sha256) {
+        lists.push_back(l);
+        break;
+      }
+  if (lists.empty()) return false;
+  std::vector<std::string> shas, exclude = {o_.in_use};
+  for (const SourceFiles& l : lists) shas.push_back(l.sha256);
+  if (!o_.user_folder.empty()) exclude.push_back((fs::path(o_.user_folder) / "install").string());
+  const std::string out = out_dir();
+  exclude.push_back(out);
+  const std::vector<std::string> from = shared_original_candidates(g_.folder_key, shas, exclude);
+  if (from.empty()) return false;
+  say("original: copying from %s", from.front());
+  auto w = std::make_unique<Work>();
+  w->kind = Work::kShared;
+  w->title = "COPYING THE GAME FILES";
+  w->sub = "From " + fs::path(from.front()).parent_path().filename().string();
+  const std::string key = g_.folder_key, folder = into_;
+  const SourceRules rules = g_.rules;
+  start_work(std::move(w), [lists, key, out, exclude, folder, rules](const ProgressFn& f) {
+    InstallResult r;
+    std::string error;
+    if (!folder.empty() && !claim_game_folder(folder, key, &error)) return r.summary = error, r;
+    const SharedCopy c = copy_shared_original(
+        lists, key, out, exclude,
+        [&rules](const std::string& dir, std::string* why) {
+          if (find_source(dir, rules).kind != Found::kNothing) return true;
+          return *why = "the copied files are not a copy the game reads", false;
+        },
+        [&f](double x, const std::string& file) { return !f || f({"Copying the game files", x, file}); });
+    r.ok = c.ok, r.cancelled = c.cancelled;
+    r.summary = c.ok ? "copied from " + c.from : c.cancelled ? "Stopped. Nothing was changed." : c.why;
+    if (c.ok) r.install_dir = out;
+    return r;
+  });
+  return true;
 }
 
 void Screen::size_window() {
@@ -714,6 +763,17 @@ void Screen::finish_work() {
   work_.reset();
   const bool own = own_copy_;
   const std::string pick_own = "Pick your own copy: " + what_to_pick() + ".";
+  if (kind == Work::kShared) {
+    if (r.ok) {
+      say("original: %s", r.summary);
+      result_.exit = kSetupReady, result_.install_dir = r.install_dir;
+      done_ = true;
+      return;
+    }
+    if (r.cancelled || own) return to_full(own ? pick_own : r.summary, true);
+    if (!r.summary.empty()) say("original: shared copy not used: %s", r.summary);
+    return start_download();
+  }
   if (kind == Work::kDownload) {
     if (!r.ok || own) {
       say("original: not downloaded: %s", own ? std::string("the player's own copy instead") : r.summary);

@@ -234,11 +234,14 @@ same url and the same SHA-256 in both catalog entries. Whichever game gets it
 first, the other never downloads it again. The same goes for any later shared
 source.
 
-- **The record.** When an install made from a downloaded source succeeds, the
-  kit writes `rebuild-source.txt` into that install folder (UTF-8
-  `key=value`: `sha256=<the source's>`, `name=`, `at=`), beside the
-  `rebuild-files.sha256` the install already writes. An install from a
-  player's pick, or from a copy found on the computer, writes no record.
+- **The record.** When an install succeeds from a file whose SHA-256 is one
+  of the sources the game lists (`source_files`), whether the setup's own
+  download or the launcher's handed to `--setup --install`, the kit writes
+  `rebuild-source.txt` into that install folder. It is UTF-8 `key=value`:
+  `sha256=<the source's>`, `name=` and `at=`, beside the
+  `rebuild-files.sha256` the install already writes into the folder the kit
+  gave it (`default_out` or `L/install`). An install from a player's folder,
+  or into another folder, writes no record.
 - **Before any download** (the fresh setup's, DOWNLOAD THEM's, and the
   launcher's), `copy_shared_original` looks for another family game whose
   install came from one of this game's catalog sources:
@@ -268,6 +271,11 @@ source.
     as before. Games sharing a source ship the same list, generated once from
     the catalog's file by the kit's `tools/source_files.py`, so both lists
     come from one run. Hashes and sizes are not game material.
+    - The list is what each game's install of the source holds, at the same
+      paths: the zip's files, with the one top folder they all share left
+      out. `tools/source_files.py --check <list> <install>` on a fresh
+      install made by each game confirms it; a game whose install lays the
+      files out otherwise never matches and always downloads.
     - Every listed file is copied, hashed as it is written, and its size and
       sha256 must match the list; the copied result must also pass this
       game's own find rules (`find_source`), as a pick would.

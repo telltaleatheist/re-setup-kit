@@ -20,6 +20,9 @@
 #endif
 
 #include "check.h"
+#include "rekit/family_root.h"
+#include "rekit/game_folder.h"
+#include "rekit/shared_original.h"
 #include "rekit/archive.h"
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
@@ -911,3 +914,75 @@ TEST(setup_original_download_resumes_after_a_dropped_connection) {
   }
 }
 #endif
+
+// Original files two games share (DESIGN.md, Original files two games share are fetched once): a fresh setup whose
+// recipe lists the offered source's files copies them from another family game's install made from that source, with
+// no download; a damaged one is passed over for the download, whose install records the source; a recipe without the
+// list always downloads and records nothing.
+TEST(setup_screen_shares_another_games_original_files) {
+  struct ProcessEnv {  // the kit's core reads the process environment (std::getenv)
+    std::vector<std::pair<std::string, std::string>> was;
+    std::vector<std::string> unset;
+    void set(const char* name, const std::string& value) {
+      if (const char* v = std::getenv(name)) was.push_back({name, v});
+      else unset.push_back(name);
+      setenv(name, value.c_str(), 1);
+    }
+    ~ProcessEnv() {
+      for (const auto& [n, v] : was) setenv(n.c_str(), v.c_str(), 1);
+      for (const std::string& n : unset) unsetenv(n.c_str());
+    }
+  };
+  const std::string disk = "a disk", sum = rekit::sha256_hex(reinterpret_cast<const uint8_t*>(disk.data()), disk.size());
+  const std::string served = tmp("share-served");
+  put(fs::path(served) / "demo.adf", disk);
+  const std::string text = "{\"revision\": 4, \"games\": [{\"key\": \"demo\", \"name\": \"Demo Game\", \"original\": [{\"url\": \"file://" +
+                           (fs::path(served) / "demo.adf").generic_string() + "\", \"sha256\": \"" + sum +
+                           "\", \"size\": " + std::to_string(disk.size()) + ", \"name\": \"demo.adf\", \"note\": \"the Internet Archive\"}]}]}";
+  const std::string cat = tmp("share.json");
+  put(cat, text);
+  put(cat + ".sig", test_keys::sign(text, 1));
+  auto h = [](const std::string& s) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+  std::vector<rekit::SourceFiles> lists;
+  std::string why;
+  EXPECT(rekit::parse_source_files("source " + sum + " demo.adf\n" + h("DEMO v2") + " 7 demo.dat\n" + h("MZ") + " 2 DEMO.EXE\n", &lists, &why));
+  for (int c = 0; c < 3; ++c) {  // 0: copied; 1: the other game's copy damaged; 2: no list
+    std::printf("  %s\n", c == 0 ? "copied" : c == 1 ? "damaged: downloaded" : "no list: downloaded");
+    const fs::path home = tmp("share-home-" + std::to_string(c));
+    std::error_code ec;
+    fs::remove_all(home, ec);
+    ProcessEnv penv;
+    penv.set("HOME", home.string());
+    penv.set("XDG_DATA_HOME", (home / "share").string());
+    penv.set("REKIT_APPLICATIONS", (home / "Applications").string());
+    penv.set("RE_KIT_TEST", "1");
+    fs::create_directories(home / "Applications");
+    const fs::path other = fs::path(rekit::default_family_root(false)) / "Demo Game Two";
+    put(other / rekit::kGameFolderMark, "game=demo2\n");
+    put(other / "install" / "demo.dat", c == 1 ? "DEMO v3" : "DEMO v2");
+    put(other / "install" / "DEMO.EXE", "MZ");
+    rekit::write_source_record((other / "install").string(), sum, "demo.adf", "", &why);
+    Run run;
+    Env env;
+    env.set("REKIT_SETUP_ALLOW_FILE", "1");
+    env.set("REKIT_SETUP_FRAMES", "40");
+    std::vector<std::string> asked;
+    Game g = finder(run, asked);
+    g.original_catalogs = {"file://" + fs::path(cat).generic_string()}, g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
+    if (c < 2) g.source_files = lists;
+    SetupOptions o = options(run, (home / "user").string());
+    o.temp_dir = (home / "tmp").string();
+    const SetupResult r = go(run, g, Theme{}, o);
+    EXPECT(r.exit == rekit::kSetupReady && r.install_dir == o.default_out && recorded_clean(o.default_out));
+    if (c == 0) {
+      EXPECT(run.installs == 0 && run.has("work: COPYING THE GAME FILES") && !run.has("work: GETTING THE ORIGINAL GAME FILES"));
+      EXPECT(read(fs::path(o.default_out) / "demo.dat") == "DEMO v2" && rekit::read_source_record(o.default_out) == sum);
+    } else {
+      EXPECT(run.installs == 1 && run.has("work: GETTING THE ORIGINAL GAME FILES") && read(fs::path(o.default_out) / "demo.dat") == "installed");
+      EXPECT(run.has("work: COPYING THE GAME FILES") == (c == 1) && run.starts("original: shared copy not used: ") == (c == 1));
+      EXPECT(rekit::read_source_record(o.default_out) == (c == 1 ? sum : std::string()));  // the download recorded when listed
+    }
+    EXPECT(read(other / "install" / "demo.dat") == (c == 1 ? "DEMO v3" : "DEMO v2"));  // the other game's never written
+    if (r.exit != rekit::kSetupReady || c == 1) run.dump();
+  }
+}
