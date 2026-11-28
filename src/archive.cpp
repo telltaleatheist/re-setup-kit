@@ -157,7 +157,9 @@ bool ArchiveReader::next(Entry* out) {
   out->dir = archive_entry_filetype(e) == AE_IFDIR;
   out->other = (!out->dir && archive_entry_filetype(e) != AE_IFREG) || archive_entry_hardlink(e) != nullptr ||
                archive_entry_symlink(e) != nullptr;
-  out->mode = archive_entry_perm_is_set(e) ? static_cast<int>(archive_entry_perm(e)) : -1;
+  // archive_entry_perm alone: 0 when the archive stored none (a zip made on Windows); archive_entry_perm_is_set is newer
+  // than some systems' libarchive (Ubuntu 24.04 has 3.7.2).
+  out->mode = static_cast<int>(archive_entry_perm(e));
   impl_->in_entry = true;
   return true;
 }

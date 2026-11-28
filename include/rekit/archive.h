@@ -28,7 +28,7 @@ class ArchiveReader {
     int64_t size = -1;  // -1 when the archive does not say (a stream)
     bool dir = false;
     bool other = false;  // neither a file nor a folder: a link (symbolic or hard), a device
-    int mode = -1;       // its permission bits as stored (a tar's, a zip made on Unix), -1 when none
+    int mode = 0;        // its permission bits as stored (a tar's, a zip made on Unix), 0 when none
   };
   // Reads up to `n` bytes into `buf`: the count, 0 at the end, -1 on an error.
   using ReadFn = std::function<int64_t(uint8_t* buf, size_t n)>;
