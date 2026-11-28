@@ -227,6 +227,71 @@ Nothing is fetched unless the catalog lists a source and the player asks.
   docs/launcher.md, Games on demand). A game run by the launcher therefore
   needs nothing beyond its served setup.
 
+### Original files two games share are fetched once (2026-11-28)
+
+The MW1 Remake (`mw1`) and MW1 Rebuild (`mw1r`) take the same 1989 zip: the
+same url and the same SHA-256 in both catalog entries. Whichever game gets it
+first, the other never downloads it again. The same goes for any later shared
+source.
+
+- **The record.** When an install made from a downloaded source succeeds, the
+  kit writes `rebuild-source.txt` into that install folder (UTF-8
+  `key=value`: `sha256=<the source's>`, `name=`, `at=`), beside the
+  `rebuild-files.sha256` the install already writes. An install from a
+  player's pick, or from a copy found on the computer, writes no record.
+- **Before any download** (the fresh setup's, DOWNLOAD THEM's, and the
+  launcher's), `copy_shared_original` looks for another family game whose
+  install came from one of this game's catalog sources:
+  - **Where it looks:** each marked game folder in the family root (the
+    record's and the default; `family_root.h`), its `install/`; and each game's
+    user folder in the family settings root, its `install/` (every install
+    before the family folder).
+  - **What it takes:** only an `install/` holding a `rebuild-source.txt`
+    whose sha256 is one of this game's sources and a `rebuild-files.sha256`,
+    in a folder that is not this game's own. Nothing else is ever a source
+    to copy.
+- **The copy:**
+  - The files go into `<L>/install.part`, made fresh. The kit's mark comes
+    first, and an unmarked `.part` that holds anything is never written to.
+    When everything is in and checked, the folder is renamed to
+    `<L>/install`, so an interrupted copy never looks complete. The source is
+    only read, never written.
+  - **Real copies:** each file is read and written as bytes, with no
+    hardlink, no symlink and no clone (not even an APFS copy-on-write
+    clone: `std::filesystem::copy_file` may clone on a Mac, so it isn't
+    used). Two games then never share a file, and uninstalling either
+    leaves the other whole.
+  - **The check:** every file is hashed as it is written, and its size and
+    sha256 must match the line for it.
+    - Which lines: the receiving game trusts no other install's record by
+      itself. The lines must come from this game's own known list of the
+      source's files when it has one (a recipe's `source_files`), else from
+      the source install's `rebuild-files.sha256`. Two conditions apply to
+      that record: every file it names must still match it when read (so a
+      file damaged since that install is caught), and the copied result
+      must pass this game's own find rules (`find_source` with its
+      `SourceRules`: the program, its revision), exactly as a pick would.
+    - On any mismatch, a missing or unreadable file, a source folder gone
+      part way, or the rules refusing it, the `.part` folder is removed and
+      the setup downloads as before. The reason goes in the log (`original:
+      shared copy not used: ...`).
+  - Then this game writes its own `rebuild-files.sha256` and
+    `rebuild-source.txt` (adding `copied_from=<folder>`), and counts as set
+    up. The setup's small window shows it as COPYING, with progress.
+- **A player's own copy is never copied.** A copy the player installed or
+  picked is read in place by each game that finds it: recorded as that game's
+  found folder, exactly as its own search would, never copied into
+  `L/install` and never written. Copying applies only to a family game's own
+  `install/`, as above.
+- **The launcher** calls `copy_shared_original` before its own download, into
+  the game's `L/install`. The game then reads that folder in place through
+  `--setup --install`. The launcher and the game behave the same, and the
+  file is fetched once whichever side gets there first.
+- **Checks:** a match copies; a source of another sha256 downloads; a
+  corrupted file downloads; the source vanishing part way downloads (nothing
+  left in `L`); a player's copy is read in place, not copied; an
+  interrupted copy leaves only the `.part`, which the next try clears.
+
 ## Signed data (2026-11-26)
 
 `rekit/sign.h` checks Ed25519 signatures (RFC 8032) with Monocypher 4.0.2
