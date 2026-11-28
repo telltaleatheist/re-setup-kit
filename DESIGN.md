@@ -607,6 +607,20 @@ moves into the family folder. The old defaults:
 | MW1 Rebuild, Inception, Revenge | each game's own (the mw1 lead lists them) |
 | Mac, every game | an app loose in /Applications |
 
+- **The scope stays the previous install's.** Every Setup published
+  before this defaulted to all users (an HKLM record in Program Files). A
+  new Setup, run by hand or by an update, finds a previous install of the
+  same AppId in either scope and keeps that scope: Inno's
+  `UsePreviousPrivileges=yes` (the default) with
+  `PrivilegesRequiredOverridesAllowed=dialog commandline` skips the
+  scope question and elevates for an all-users install. There is never a
+  second install or a second Add/Remove entry. Per-user is the default
+  only for a first install. An all-users copy in an old default moves to
+  `%ProgramFiles%\BattleTech\<Game>` by the rules below, and its record
+  stays HKLM. Moving an all-users copy to per-user isn't offered: that
+  would need the HKLM copy's uninstaller run elevated, for no gain.
+  Tested on a real all-users install when built (the in-game update
+  already passes `/ALLUSERS` for one).
 - **An interactive Setup over an older one:** `UsePreviousAppDir=no`, and
   `DefaultDir` returns the previous InstallLocation when it is not an old
   default (the player can still change it on the folder page). An old-default
