@@ -1017,3 +1017,46 @@ TEST(game_menu_setup_waits_for_the_game_to_end) {
   EXPECT(pid != 0);
   EXPECT(wait_for_process_end(pid, 2000));
 }
+
+// The setup clears the game's id once it has read it: SDL's environment no longer has it, nor does a child it starts
+// afterwards with SDL's default environment (mw3 lead, 2026-11-28: a stale id could cost a later setup a 15 s wait on
+// a reused id). An ended game is reported closed; this process's own id is not waited for.
+TEST(game_menu_setup_wait_clears_the_games_id) {
+  using rekit::sdl::kSetupAfterVariable;
+  using rekit::sdl::wait_for_starting_game;
+  SDL_Environment* env = SDL_GetEnvironment();
+  EXPECT(wait_for_starting_game(1000).empty());  // nothing set
+  SDL_SetEnvironmentVariable(env, kSetupAfterVariable, std::to_string(rekit::sdl::this_process_id()).c_str(), true);
+  EXPECT(SDL_getenv(kSetupAfterVariable) != nullptr);
+  EXPECT(wait_for_starting_game(1000).empty());  // its own id: nothing to wait for, still cleared
+  EXPECT(SDL_getenv(kSetupAfterVariable) == nullptr);
+  EXPECT(SDL_GetEnvironmentVariable(env, kSetupAfterVariable) == nullptr);
+#if defined(_WIN32)
+  const char* ended_args[] = {"cmd.exe", "/c", "exit", "0", nullptr};
+  const char* show_args[] = {"cmd.exe", "/c", "echo", "[%REKIT_SETUP_AFTER%]", nullptr};
+  const std::string unset = "[%REKIT_SETUP_AFTER%]";
+#else
+  const char* ended_args[] = {"/bin/sh", "-c", "exit 0", nullptr};
+  const char* show_args[] = {"/bin/sh", "-c", "echo \"[${REKIT_SETUP_AFTER-unset}]\"", nullptr};
+  const std::string unset = "[unset]";
+#endif
+  SDL_Process* ended = SDL_CreateProcess(ended_args, false);
+  EXPECT(ended != nullptr);
+  if (!ended) return;
+  const unsigned long pid = static_cast<unsigned long>(SDL_GetNumberProperty(SDL_GetProcessProperties(ended), SDL_PROP_PROCESS_PID_NUMBER, 0));
+  int code = -1;
+  SDL_WaitProcess(ended, true, &code);
+  SDL_DestroyProcess(ended);
+  SDL_SetEnvironmentVariable(env, kSetupAfterVariable, std::to_string(pid).c_str(), true);
+  EXPECT(wait_for_starting_game(2000).rfind("the game that started it closed (", 0) == 0);
+  SDL_Process* show = SDL_CreateProcess(show_args, true);
+  EXPECT(show != nullptr);
+  if (!show) return;
+  size_t n = 0;
+  char* out = static_cast<char*>(SDL_ReadProcess(show, &n, &code));
+  std::string seen = out ? std::string(out, n) : std::string();
+  SDL_free(out);
+  SDL_DestroyProcess(show);
+  while (!seen.empty() && (seen.back() == '\n' || seen.back() == '\r')) seen.pop_back();
+  EXPECT(seen == unset);
+}

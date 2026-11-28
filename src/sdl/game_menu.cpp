@@ -1600,7 +1600,7 @@ bool relaunch_for_setup(const std::vector<std::string>& args) {
     SDL_free(vars);
   }
   if (env) {
-    SDL_SetEnvironmentVariable(env, "REKIT_SETUP_AFTER", std::to_string(this_process_id()).c_str(), true);
+    SDL_SetEnvironmentVariable(env, kSetupAfterVariable, std::to_string(this_process_id()).c_str(), true);
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
   }
   SDL_Process* p = SDL_CreateProcessWithProperties(props);

@@ -1,5 +1,7 @@
 #include "rekit/sdl/child.h"
 
+#include <cstdlib>
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -56,6 +58,8 @@ bool wait_for_process_end(unsigned long pid, unsigned timeout_ms) {
   CloseHandle(h);
   return r == WAIT_OBJECT_0;
 #else
+  // An exited game its own parent hasn't reaped yet still answers kill(pid, 0), so the wait can run its full time:
+  // harmless, the setup then goes on.
   const Uint64 until = SDL_GetTicks() + timeout_ms;
   for (;;) {
     if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) return true;
@@ -63,6 +67,21 @@ bool wait_for_process_end(unsigned long pid, unsigned timeout_ms) {
     SDL_Delay(20);
   }
 #endif
+}
+
+std::string wait_for_starting_game(unsigned timeout_ms) {
+  SDL_Environment* env = SDL_GetEnvironment();
+  const char* after = env ? SDL_GetEnvironmentVariable(env, kSetupAfterVariable) : nullptr;
+  if (!after || !*after) return {};
+  const unsigned long pid = std::strtoul(after, nullptr, 10);  // read before the clear frees it
+  // Cleared in SDL's environment, the one SDL_getenv reads and SDL's child processes inherit, and in the process's own.
+  SDL_UnsetEnvironmentVariable(env, kSetupAfterVariable);
+  SDL_unsetenv_unsafe(kSetupAfterVariable);
+  if (pid == 0 || pid == this_process_id()) return {};
+  const Uint64 from = SDL_GetTicks();
+  if (!wait_for_process_end(pid, timeout_ms))
+    return "the game that started it still runs after " + std::to_string(timeout_ms / 1000) + " s: going on";
+  return "the game that started it closed (" + std::to_string(SDL_GetTicks() - from) + " ms)";
 }
 
 }  // namespace rekit::sdl
