@@ -53,13 +53,23 @@ std::shared_ptr<std::atomic<bool>> watch_cancel() {
   return stop;
 }
 
-}  // namespace
-
-bool serves_setup(const std::vector<std::string>& args) {
+// A verb this kit answers, with its pick where it takes one.
+bool known_verb(const std::vector<std::string>& args) {
   if (args.empty()) return false;
   return args[0] == "--describe" || args[0] == "--search" || args[0] == "--copies" || args[0] == "--shared" ||
          ((args[0] == "--look" || args[0] == "--install" || args[0] == "--add" || args[0] == "--first-run") && args.size() >= 2);
 }
+
+}  // namespace
+
+bool serves_setup(const std::vector<std::string>& args) {
+  if (args.empty() || args[0].rfind("--", 0) != 0) return false;
+  for (const char* start : {"--windowed", "--window", "--nosound", "--hidden", "--write-dir", "--ready-file", "--with"})
+    if (args[0] == start) return false;  // the screen, opened with the launcher's start options (kPlayOptions)
+  return true;  // a verb: answered, a later one this kit does not know too ("not a setup this game answers")
+}
+
+int served_setup(const Game& game) { return game.source_files.empty() ? rekit::kServedSetup : rekit::kServedShared; }
 
 SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<std::string>& args) {
   SetupResult result;
@@ -83,7 +93,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
                      : ask == "--first-run"                         ? static_cast<bool>(g.first_run)
                      : ask == "--shared"                            ? !g.source_files.empty()
                                                                     : true;
-  if (!serves_setup(args) || !hooked) {
+  if (!known_verb(args) || !hooked) {
     result.exit = kSetupFailed, result.error = m.summary = "not a setup this game answers";
     return send(m), result;
   }

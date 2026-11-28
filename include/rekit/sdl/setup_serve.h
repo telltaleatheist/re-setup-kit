@@ -19,11 +19,13 @@
 //                                  where; or the summary why not ("no other game holds these original files"), when the
 //                                  launcher downloads them as before
 //
-// A game without the hook answers done, not ok, "not a setup this game answers", and exits kSetupFailed.
+// A game without the hook answers done, not ok, "not a setup this game answers", and exits kSetupFailed, as does any
+// other `--<verb>` (2026-11-28): one this kit does not know, or a known one missing its pick. Only a first word that is
+// not a verb (none, or one of the start options a launcher passes: kPlayOptions' and --with) is the screen's.
 //
 // Each prints SetupMessage lines (rekit/status.h) on stdout, the last one `done`, and exits kSetupReady, kSetupCancelled
 // (a "cancel" line on stdin stops a look or an install, which then leaves nothing behind) or kSetupFailed. No window,
-// no picker. A game that answers these says so in its --status (Status::setup = kServedSetup).
+// no picker. A game that answers these says so in its --status: Status::setup = served_setup(game).
 #include <string>
 #include <vector>
 
@@ -31,9 +33,13 @@
 
 namespace rekit::sdl {
 
-// `args`: what follows `--setup`. True when they ask for a served setup (an empty list, or anything else, is the
-// screen's).
+// `args`: what follows `--setup`. True when they ask for a served setup: a first word starting with "--" that is not
+// a start option (an empty list, or a start option first, is the screen's). An unknown verb is answered, never shown.
 bool serves_setup(const std::vector<std::string>& args);
+
+// What the game's --status says in `setup`: kServedShared when its recipe lists source_files (it answers --shared),
+// else kServedSetup.
+int served_setup(const Game& game);
 
 // Answers them. `result`: exit and, after an install or a copy already in place, install_dir: the game saves it as the
 // files in use, as after run_setup, before it exits.

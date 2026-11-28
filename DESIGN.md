@@ -127,7 +127,15 @@ Each game program answers:
   stdout, `done` on the last; a `cancel` line on stdin stops it. The recipe
   stays the game's. A game that answers these says `"setup": 1` in its status
   (`Status::setup = kServedSetup`); a launcher starts any other plain, as
-  before. The game saves the returned `install_dir` as after its setup screen.
+  before. One that also answers `--shared` (its recipe lists source_files)
+  says `"setup": 2` (`kServedShared`); a game fills it with
+  `rekit::sdl::served_setup(game)`. A launcher sends only the verbs a game's
+  status names (2026-11-28): every release before this one started the game
+  on `--setup --shared`. From now on any other `--setup --<verb>` (one this
+  kit does not know, or a known one missing its pick) is answered done, not
+  ok, "not a setup this game answers", exit 2, never the screen or the game;
+  only no word or a start option first (`kPlayOptions`' and `--with`) opens
+  the screen. The game saves the returned `install_dir` as after its setup screen.
 - For a launcher that starts and sets up every game this way (2026-11-25), each
   optional and left out when a game has nothing to say:
   - the status's `notes` (sentences for the player before playing), `user`

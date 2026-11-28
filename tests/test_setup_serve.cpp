@@ -133,8 +133,17 @@ TEST(setup_is_served_without_a_screen) {
   put(fs::path(tmp("copy")) / "demo.dat", "DEMO v2");
   put(fs::path(tmp("copy")) / "DEMO.EXE", "x");
   put(fs::path(tmp("other")) / "demo.dat", "NOPE");
-  EXPECT(!rekit::sdl::serves_setup({}) && !rekit::sdl::serves_setup({"--look"}) && !rekit::sdl::serves_setup({"--else", "x"}));
+  EXPECT(!rekit::sdl::serves_setup({}) && !rekit::sdl::serves_setup({"x"}) && !rekit::sdl::serves_setup({"--write-dir", "x"}) &&
+         !rekit::sdl::serves_setup({"--windowed"}) && !rekit::sdl::serves_setup({"--with", "a=b"}));  // the screen's
   EXPECT(rekit::sdl::serves_setup({"--describe"}) && rekit::sdl::serves_setup({"--search"}) && rekit::sdl::serves_setup({"--install", "x"}));
+  // A verb this kit does not know (a later launcher's), or a known one without its pick: answered, never the screen
+  // or the game (every release before 2026-11-28 started the game on --shared).
+  for (const std::vector<std::string>& unknown : {std::vector<std::string>{"--else", "x"}, {"--update"}, {"--look"}, {"--install"}}) {
+    EXPECT(rekit::sdl::serves_setup(unknown));
+    const Served u = ask(g, unknown);
+    EXPECT(u.r.exit == rekit::kSetupFailed && !u.last.ok && u.last.done && u.last.summary == "not a setup this game answers" && installs == 0);
+  }
+  EXPECT(rekit::sdl::served_setup(g) == rekit::kServedSetup);  // no source_files: --shared not said
 
   const Served d = ask(g, {"--describe"});
   EXPECT(d.r.exit == rekit::kSetupReady && d.last.ok && d.last.title == "Demo Game" && d.last.find_words.find("Demo Game needs your own copy") == 0 &&
@@ -254,7 +263,10 @@ TEST(setup_served_extras_when_the_game_has_them) {
     const Served none = ask(g, args);
     EXPECT(none.r.exit == rekit::kSetupFailed && !none.last.ok && none.last.summary == "not a setup this game answers" && none.steps.empty());
   }
-  EXPECT(!rekit::sdl::serves_setup({"--add"}) && !rekit::sdl::serves_setup({"--first-run"}));
+  for (const char* bare : {"--add", "--first-run"}) {  // without their pick: answered, not the screen
+    EXPECT(rekit::sdl::serves_setup({bare}));
+    EXPECT(ask(g, {bare}).last.summary == "not a setup this game answers");
+  }
   std::string in_use_seen;
   g.copies = [&](const SetupOptions& o) {
     in_use_seen = o.in_use;
@@ -331,6 +343,10 @@ TEST(setup_served_shared_copy) {
   const std::string src(64, 'c');
   std::string why;
   EXPECT(rekit::parse_source_files("source " + src + " demo.adf\n" + h("DEMO v2") + " 7 demo.dat\n", &g.source_files, &why));
+  EXPECT(rekit::sdl::served_setup(g) == rekit::kServedShared);  // its status says it answers --shared
+  rekit::Status st, back;
+  st.setup = rekit::sdl::served_setup(g);
+  EXPECT(rekit::parse_status(rekit::status_json(st), &back) && back.setup == rekit::kServedShared && back.setup >= rekit::kServedSetup);
   const Served nothing = ask(g, {"--shared"}, (home / "user").string());
   EXPECT(nothing.r.exit == rekit::kSetupFailed && !nothing.last.ok && nothing.last.summary == "no other game holds these original files");
   const fs::path other = fs::path(rekit::default_family_root(false)) / "Demo Two";

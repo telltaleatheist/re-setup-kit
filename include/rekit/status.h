@@ -34,6 +34,10 @@ struct Status {
   int notes_once = 0;
 };
 constexpr int kServedSetup = 1;
+// A game that also answers `--setup --shared` (its recipe lists Game::source_files; 2026-11-28) says 2: a launcher
+// asks a game only the verbs its status names, since every release before this one started the game on a verb it did
+// not know. >= kServedSetup still means the rest. A game fills it with rekit::sdl::served_setup (setup_serve.h).
+constexpr int kServedShared = 2;
 // A game whose status says `"play": 1` takes, besides its own: --windowed, --window WxH, --nosound, --hidden,
 // --write-dir DIR, and --ready-file FILE (FILE made at its first frame; FILE.status, when there, one line for the
 // player while it loads). A launcher passes them and may close at the first frame; without it, the game starts plain.
