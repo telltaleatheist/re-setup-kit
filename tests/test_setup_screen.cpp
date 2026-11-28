@@ -167,9 +167,11 @@ TEST(setup_screen_theme_header_and_bad_art) {
   t.badge = tmp("no-such-badge.png");
   put(tmp("not-a.png"), "not a png");
   t.plate = tmp("not-a.png"), t.plate_slice = 8;
+  t.accent = {85, 255, 255, 255};  // one look in every game (2026-11-28): only the header and badge are the game's
   const SetupResult r = go(run, demo(run), t, options(run, tmp("u-theme")));
   EXPECT(r.exit == rekit::kSetupCancelled && run.has("header DEMO RELOADED"));
-  EXPECT(run.has("theme: " + t.badge + " could not be read") && run.has("theme: " + t.plate + " could not be read"));
+  EXPECT(run.has("theme: " + t.badge + " could not be read") && !run.has("theme: " + t.plate + " could not be read"));
+  EXPECT(run.has("theme: the kit's look in every game; this game's art, colours not used"));
 }
 
 TEST(setup_screen_offers_a_find_and_installs) {
@@ -586,7 +588,8 @@ struct Shot {
   }
 };
 
-// The frame as drawn: the theme's rules under the header band and beside the sections, its bands, its background.
+// The frame as drawn: the rules under the header band and beside the sections, the bands, the background, all the
+// kit's whatever colours the game's theme gives (one look in every game, 2026-11-28).
 TEST(setup_screen_draws_the_theme) {
   Run run;
   Env env;
@@ -600,9 +603,9 @@ TEST(setup_screen_draws_the_theme) {
   const Shot s(shot, 960, 540);
   EXPECT(s.s != nullptr);
   if (!s.s) return;
-  EXPECT(s.at(4, 72) == 0x00C8FF && s.at(180, 300) == 0x00C8FF);  // the rules
-  EXPECT(s.at(4, 40) == 0x3C1414 && s.at(100, 460) == 0x3C1414);  // the bands: the header, the sections
-  EXPECT(s.at(950, 300) == 0x0A2814);                             // the background
+  EXPECT(s.at(4, 72) == 0x3C4552 && s.at(180, 300) == 0x3C4552);  // the rules
+  EXPECT(s.at(4, 40) == 0x11151C && s.at(100, 460) == 0x11151C);  // the bands: the header, the sections
+  EXPECT(s.at(950, 300) == 0x0B0E13);                             // the background
 }
 
 // The kit's default look (the launcher's, 2026-11-27): the selected section's fill and its amber bar, a primary
@@ -625,13 +628,13 @@ TEST(setup_screen_default_look) {
   EXPECT(s.at(204, 200) == 0x3C4552 && s.at(300, 250) == 0x141920); // a panel's edge and inside
   EXPECT(s.at(950, 300) == 0x0B0E13);                              // the window
   EXPECT(s.at(763, 417) == 0x20262F);  // DOWNLOAD plain beside a found copy: one amber action (USE THIS)
-  // Break: a theme's accent replaces the kit's.
+  // A theme's accent is not used: the kit's amber in every game (2026-11-28).
   Run run2;
   Theme t;
   t.accent = {10, 200, 90, 255};
   go(run2, demo(run2), t, options(run2, tmp("u-default2")));
   const Shot s2(shot, 960, 540);
-  EXPECT(s2.s && s2.at(783, 199) == 0x0AC85A);
+  EXPECT(s2.s && s2.at(783, 199) == 0xF2A51F);
 }
 
 // REKIT_SETUP_TEST_SHOTS=<dir> (a review, by hand): the screens saved there as BMPs, the setup window at 960x540 and

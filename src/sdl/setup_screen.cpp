@@ -105,6 +105,7 @@ class Screen {
   Screen(const Game& g, const Theme& t, const SetupOptions& o) : g_(g), t_(t), o_(o) {}
   ~Screen();
   SetupResult run();
+  void note(const char* fmt, const std::string& a) { say(fmt, a); }
 
  private:
   // kFiles: GAME FILES (the setup window's section); kAsking: the small window while the catalog is asked.
@@ -202,6 +203,7 @@ Screen::~Screen() {
   for (SDL_Texture* t : {badge_, background_, band_, plate_})
     if (t) SDL_DestroyTexture(t);
   if (audio_) SDL_DestroyAudioStream(audio_);
+  title_.forget(), body_.forget();  // before their renderer goes
   if (ren_) SDL_DestroyRenderer(ren_);
   if (win_) SDL_DestroyWindow(win_);
 }
@@ -333,7 +335,8 @@ void Screen::draw_head(int w, int h, int badge, int size) {
   SDL_RenderFillRect(ren_, &line);
   const std::string name = t_.header.empty() ? upper(g_.title) : t_.header;
   int x = 24;
-  if (badge_) blit_png(badge_, {24.0f, (h - badge) / 2.0f, static_cast<float>(badge), static_cast<float>(badge)}), x += badge + 14;
+  if (badge_)
+    blit_png(badge_, badge_fit(badge_, {24.0f, (h - badge) / 2.0f, static_cast<float>(badge), static_cast<float>(badge)})), x += badge + 14;
   const int room = w - x - (small_ ? 24 : 160);
   while (size > 14 && title_.width(name, size) > room) --size;
   if (small_) {
@@ -1126,7 +1129,10 @@ SetupResult run_setup(const Game& game, const Theme& theme, const SetupOptions& 
     return r;
   }
   {
-    Screen s(game, theme, options);  // its window and renderer gone before video stops
+    std::string dropped;
+    const Theme look = one_look(theme, &dropped);  // one look in every game (2026-11-28)
+    Screen s(game, look, options);  // its window and renderer gone before video stops
+    if (!dropped.empty()) s.note("theme: the kit's look in every game; this game's %s not used", dropped);
     r = s.run();
   }
   SDL_QuitSubSystem(SDL_INIT_VIDEO);

@@ -76,8 +76,9 @@ through its recipe and theme.
 
 The menu takes the launcher's look for every game: its fonts, colours, panel
 and button shapes, sounds. That becomes the kit's shared default theme. A
-game's theme still sets its title, art and wording. One look across the
-launcher and every game.
+game's theme sets only its title and badge (2026-11-28: its own colours,
+fonts and art are not used, `one_look`; the badge keeps its shape). One look
+across the launcher and every game.
 
 ## 3. What's in the menu
 

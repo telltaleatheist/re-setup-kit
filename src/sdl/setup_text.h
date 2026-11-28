@@ -28,6 +28,9 @@ class Text {
   bool ok() const { return ok_; }
   // Physical pixels per logical pixel; a change drops the cached strings.
   void set_scale(float scale);
+  // The cached strings dropped while their renderer is still alive: call before destroying it (2026-11-28: a new
+  // renderer at the old one's address kept the dead textures, and no words were drawn).
+  void forget();
 
   int width(const std::string& s, int size);
   int line_skip(int size);

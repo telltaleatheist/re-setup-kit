@@ -182,6 +182,11 @@ bool Text::open_memory(const unsigned char* data, size_t size) {
   return ok_ = true;
 }
 
+void Text::forget() {
+  impl_->clear();
+  impl_->renderer = nullptr;
+}
+
 void Text::set_scale(float scale) {
   if (scale <= 0 || std::fabs(scale - impl_->scale) < 0.001f) return;
   impl_->scale = scale;

@@ -88,6 +88,9 @@ struct MenuHooks {
   // GAME FILES' CHANGE (RESTARTS THE GAME), after the player agrees: the game closes and opens its setup in its own
   // window (relaunch_for_setup does the second half). Null: no CHANGE.
   std::function<void()> restart_for_setup;
+  // Without restart_for_setup: a sentence under the files in use saying where to change them ("To use other game
+  // files, change them in the BattleTech launcher."); "" for none. Not shown when CHANGE is.
+  std::string files_note;
   // UPDATES (step 3): where this game's releases are and what an update replaces (sdl/update.h); recipe.repo ""
   // shows no check. With one, a start not from the launcher checks once a day and asks (UPDATE NOW, NOT NOW, DON'T ASK
   // AGAIN). `quit`: the game's clean exit after UPDATE NOW has put the update in place or left its helper waiting;

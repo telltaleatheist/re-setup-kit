@@ -1,8 +1,8 @@
 #pragma once
-// The kit's look, shared by the setup screen and the in-game menu (docs/plan-in-game-menu.md section 2). Every field
-// is optional: what a game's theme leaves as it is is the launcher's look, the kit's default (2026-11-27; its fonts
-// and sounds built into rekit_sdl, assets/README.md). A game's theme sets its title, art and any of these; its words
-// come from its recipe.
+// The kit's look, shared by the setup screen and the in-game menu (docs/plan-in-game-menu.md section 2): the
+// launcher's look, the same in every game (2026-11-28; its fonts and sounds built into rekit_sdl, assets/README.md).
+// A game's theme gives only its title (header) and its badge; one_look drops the rest, so the colours, fonts, art and
+// sounds below stay the kit's defaults whatever a game sets (the fields are kept so older games still build).
 #include <SDL3/SDL.h>
 
 #include <cstddef>
@@ -39,6 +39,11 @@ struct Theme {
 // A theme's font or sound as bytes: the game's file when the theme names one and it reads, else the kit's built-in
 // one. `body` picks font_body (else the game's `font`, else Saira Condensed Medium); `hover` picks hover_wav.
 std::vector<unsigned char> theme_font(const Theme& theme, bool body);
+// The look the kit draws with: the defaults, with the game's header and badge. `dropped` names what else the game set
+// ("accent, rule, font"), for its log; "" when nothing.
+Theme one_look(const Theme& game, std::string* dropped = nullptr);
+// A badge's place inside its square `box`, its own shape kept and centred (2026-11-28: a wide badge was squeezed).
+SDL_FRect badge_fit(SDL_Texture* badge, const SDL_FRect& box);
 std::vector<unsigned char> theme_sound(const Theme& theme, bool hover);
 
 }  // namespace rekit::sdl

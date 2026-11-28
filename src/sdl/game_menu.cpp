@@ -214,6 +214,7 @@ struct Sound {
 
 struct GameMenu::Impl {
   MenuHooks h;
+  std::string theme_dropped;  // what the game's theme set beyond its header and badge (one_look)
   Theme t;
   bool keys_on = !kit_test();
   // The menu.
@@ -304,7 +305,7 @@ struct GameMenu::Impl {
   UpdateInstall work_install;
   std::string work_got;  // the downloaded file and its home, its signed sums checked ("" none)
 
-  Impl(MenuHooks hooks, const Theme& theme) : h(std::move(hooks)), t(theme), report_url(h.report_url) {
+  Impl(MenuHooks hooks, const Theme& theme) : h(std::move(hooks)), t(one_look(theme, &theme_dropped)), report_url(h.report_url) {
     std::string dir = h.program_dir;
     if (dir.empty())
       if (const char* base = SDL_GetBasePath()) dir = base;
@@ -1009,6 +1010,7 @@ struct GameMenu::Impl {
   // --- The picture.
   void drop_picture() {
     if (badge) SDL_DestroyTexture(badge), badge = nullptr;
+    bold.forget(), body.forget();  // their textures die with the renderer
     if (ren) SDL_DestroyRenderer(ren), ren = nullptr;
     if (surf) SDL_DestroySurface(surf), surf = nullptr;
   }
@@ -1089,7 +1091,7 @@ struct GameMenu::Impl {
     // The header: the badge, the game's name, SETUP · THE GAME IS PAUSED (NOT PAUSED when runs_on says so), RETURN TO GAME.
     float tx = px + 24;
     if (badge && drawing) {
-      SDL_FRect d{tx + ox / k, py + 16 + oy / k, 40, 40};
+      const SDL_FRect d = badge_fit(badge, {tx + ox / k, py + 16 + oy / k, 40, 40});
       SDL_RenderTexture(ren, badge, nullptr, &d);
     }
     if (badge) tx += 54;
@@ -1155,7 +1157,10 @@ struct GameMenu::Impl {
     top += well(x, top, w, [&](float ix, float it, float iw) {
              return path_line(h.files_in_use.empty() ? "Not known." : h.files_in_use, ix, it, iw);
            }) + 18;
-    if (!h.restart_for_setup) return;
+    if (!h.restart_for_setup) {
+      if (!h.files_note.empty()) para(body, h.files_note, 17, t.dim, x, top, w);
+      return;
+    }
     const std::string name = h.title.empty() ? "the game" : h.title;
     if (!confirm_change) {
       top += para(body, "Other game files need a restart: " + name + " closes, and its setup opens in its own window.", 17,
@@ -1527,6 +1532,7 @@ GameMenu::GameMenu(MenuHooks hooks, const Theme& theme) : impl_(std::make_unique
     m.prefs = read_update_prefs(m.h.user_folder);
     m.update_check = std::make_unique<StartUpdateCheck>(m.h.update, m.h.user_folder);
   }
+  if (!m.theme_dropped.empty()) m.log("menu: theme: the kit's look in every game; this game's " + m.theme_dropped + " not used");
   m.log(std::string("menu: ready (") + (m.keys_on ? keys_words() : std::string("keys off: RE_KIT_TEST")) +
         (m.hint_on ? ", the hint shows" : "") + ")");
 }

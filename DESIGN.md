@@ -31,11 +31,12 @@ pickers) is the kit's.
 That holds for what a player sees too (Owen, 2026-11-21: the same screen
 serves MechWarrior 3, Pirate's Moon, MW1 and Inception). The setup screen
 carries no "MW3 Rebuild" or any game's name, art or wording of its own: its
-title, logo, background, font, colours and sounds come from the game's
-**theme** (part of the recipe), and its sentences name the game through the
-recipe ("Find MechWarrior 1's files", "Copied into ..."). What a theme
-leaves out is the launcher's look, the kit's default (2026-11-27,
-`rekit/sdl/theme.h`): dark slate panels with #3c4552 edges, the amber
+title and badge come from the game's **theme** (part of the recipe), and its
+sentences name the game through the recipe ("Find MechWarrior 1's files",
+"Copied into ..."). Everything else is one look in every game (2026-11-28:
+a game's own colours, fonts, art and sounds are not used, `one_look`; a
+badge keeps its own shape and should be a square emblem). That look is the
+launcher's, the kit's default (2026-11-27, `rekit/sdl/theme.h`): dark slate panels with #3c4552 edges, the amber
 accent #f2a51f, light words on #20262f buttons, Saira Condensed Bold and
 Medium (OFL) and the launcher's click and hover sounds, built into
 `rekit_sdl` (`assets/`, THIRD-PARTY). The same Theme draws the menu over a

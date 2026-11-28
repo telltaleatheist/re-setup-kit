@@ -3,6 +3,7 @@
 // REKIT_MENU_SHOTS=<dir> saves each page drawn over the frame there (menu-*.bmp).
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -13,6 +14,7 @@
 #include "check.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
+#include "rekit/sdl/theme.h"
 #include "rekit/sdl/game_menu.h"
 #include "rekit/settings.h"
 
@@ -459,7 +461,9 @@ TEST(game_menu_draws_over_the_game) {
   env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
   Host host;
   rekit::sdl::Theme theme;
+  theme.panel = {0, 90, 90, 255}, theme.accent = {85, 255, 255, 255};  // a game's own colours: not used (one look)
   GameMenu m(host.hooks(), theme);
+  theme = rekit::sdl::Theme{};
   m.show();
   host.frame(m);
   host.frame(m);
@@ -867,4 +871,96 @@ TEST(game_menu_entry_unavailable_shows_its_note_and_is_not_picked) {
   std::printf("  the note's pixels %d; redrawn when available %d; stayed %d, said %d\n", note_px, now_px, stayed, said);
   EXPECT(note_px > 100 && stayed && said);
   EXPECT(now_px > 100 && !m.is_open() && host.has("pick"));
+}
+
+// A badge keeps its own shape inside its square (2026-11-28: MechWarrior 1 Rebuild's wide wordmark was squeezed).
+TEST(game_menu_badge_keeps_its_shape) {
+  Host host;
+  SDL_Texture* wide = SDL_CreateTexture(host.ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 200, 40);
+  SDL_Texture* square = SDL_CreateTexture(host.ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 64, 64);
+  const SDL_FRect a = rekit::sdl::badge_fit(wide, {10, 20, 40, 40}), b = rekit::sdl::badge_fit(square, {10, 20, 40, 40});
+  std::printf("  wide %.0f,%.0f %.0fx%.0f; square %.0fx%.0f\n", a.x, a.y, a.w, a.h, b.w, b.h);
+  EXPECT(a.x == 10 && a.y == 36 && a.w == 40 && a.h == 8);
+  EXPECT(b.x == 10 && b.y == 20 && b.w == 40 && b.h == 40);
+  SDL_DestroyTexture(wide), SDL_DestroyTexture(square);
+}
+
+// The window resized (a game going full screen) while the hint shows: the picture is made again with a new renderer,
+// often at the old one's address, and the hint's words are drawn again, not lost with the old renderer's textures
+// (2026-11-28: an empty SETUP hint in MW3 and Pirate's Moon; the hint's scale stays, so nothing else drops them).
+TEST(game_menu_words_survive_a_new_picture) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr);
+  std::error_code ec;
+  fs::remove_all(tmp("user"), ec);
+  Host host;
+  HintSeen seen;
+  host.now = 1000;
+  GameMenu m(hint_hooks(host, seen), {});
+  host.frame(m);
+  host.now = 2000;
+  const auto amber = [&] {  // the word SETUP, in the accent, in the window's lower left
+    int n = 0, w = 0, hgt = 0;
+    host.game_and_menu(m);
+    SDL_GetCurrentRenderOutputSize(host.ren, &w, &hgt);
+    if (SDL_Surface* s = SDL_RenderReadPixels(host.ren, nullptr)) {
+      for (int y = hgt - 90; y < hgt; ++y)
+        for (int x = 0; x < 400 && x < w; ++x) {
+          Uint8 r, g, b, a;
+          SDL_ReadSurfacePixel(s, x, y, &r, &g, &b, &a);
+          n += r > 200 && g > 120 && g < 200 && b < 90;
+        }
+      SDL_DestroySurface(s);
+    }
+    SDL_RenderPresent(host.ren);
+    return n;
+  };
+  const int before = amber();
+  int least = before;
+  for (int i = 0; i < 12; ++i) {
+    SDL_SetWindowSize(host.win, 1281 + (i % 2) * 320 + i, 721 + (i % 2) * 180);  // never the size before
+    SDL_SyncWindow(host.win);
+    if (host.tex) SDL_DestroyTexture(host.tex), host.tex = nullptr, host.serial = 0;  // the game's copy, made again
+    least = std::min(least, amber());
+  }
+  std::printf("  SETUP's amber pixels: %d before, at least %d after 12 new pictures\n", before, least);
+  EXPECT(before > 100 && least > before / 2);
+  fs::remove_all(tmp("user"), ec);
+}
+
+// A game with no CHANGE can say where its files are changed (files_note): drawn under the files in use, the page
+// otherwise the same (2026-11-28, MechWarrior 1 Remake: its files are chosen in the launcher).
+TEST(game_menu_files_note_without_change) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  const auto page = [](const std::string& note, bool change) {
+    Host host;
+    MenuHooks h = host.hooks();
+    if (!change) h.restart_for_setup = nullptr;
+    h.files_note = note;
+    GameMenu m(std::move(h), {});
+    m.show();
+    host.frame(m);
+    std::vector<uint32_t> px;
+    if (SDL_Surface* s = SDL_RenderReadPixels(host.ren, nullptr)) {
+      for (int y = 0; y < s->h; ++y)
+        for (int x = 0; x < s->w; ++x) {
+          Uint8 r, g, b, a;
+          SDL_ReadSurfacePixel(s, x, y, &r, &g, &b, &a);
+          px.push_back(static_cast<uint32_t>(r) << 16 | g << 8 | b);
+        }
+      SDL_DestroySurface(s);
+    }
+    return px;
+  };
+  const auto differ = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
+    size_t n = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) n += a[i] != b[i];
+    return n;
+  };
+  const std::string note = "To use other game files, change them in the launcher.";
+  const auto none = page("", false), with = page(note, false), change = page("", true), change_note = page(note, true);
+  const size_t noted = differ(none, with), ignored = differ(change, change_note);
+  std::printf("  pixels the note changes: %zu without CHANGE, %zu with it\n", noted, ignored);
+  EXPECT(noted > 500 && ignored == 0);
 }
