@@ -138,6 +138,16 @@ std::string update_count_url(const std::string& base, const std::string& game, c
 // top folder taken off when everything sits in one. Safe paths only (files.h). False with `error`; nothing left then.
 bool unpack_release(const std::string& archive, const std::string& to, std::string* error);
 
+// A release file that is an AppImage (an ELF program with the AppImage type 2 mark, "AI" 0x02 at byte 8).
+bool is_appimage(const std::string& file);
+
+// Not Windows: an AppImage release unpacked into `to` (refused when it exists) for a folder copy (an unpacked
+// AppImage), by the AppImage itself: `file` (its checksum and signature already checked) made runnable and run with
+// only --appimage-extract, in a staging folder beside `to`, with none of the game's environment (only PATH, HOME and
+// TMPDIR), stopped after `seconds`. Its squashfs-root must hold `entry` (the path, inside the copy, of the program
+// the player started), else nothing is kept. False with `error`; nothing left then.
+bool extract_appimage(const std::string& file, const std::string& to, const std::string& entry, int seconds, std::string* error);
+
 // Windows: the update finished outside the running game by a hidden cmd script, written by the kit and run once the
 // game has quit (its process `pid` gone): the new Setup run silently in the install's scope (Inno Setup's
 // /VERYSILENT, /CURRENTUSER or /ALLUSERS; same AppId, so an upgrade in place) and waited for, or (a folder install)

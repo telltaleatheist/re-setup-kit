@@ -324,7 +324,10 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       const fs::path fresh = fs::path(dir) / "unpacked";
       fs::remove_all(fresh, ec);  // in the kit's own marked folder
       std::string why;
-      if (!unpack_release(file, fresh.string(), &why)) return r.words = "The update could not be unpacked: " + why, r;
+      // A release with only an AppImage (a folder copy is that AppImage unpacked): unpacked by the AppImage itself.
+      const bool appimage = is_appimage(file);
+      if (appimage ? !extract_appimage(file, fresh.string(), marker, kAppImageSeconds, &why) : !unpack_release(file, fresh.string(), &why))
+        return r.words = "The update could not be unpacked: " + why, r;
       fs::remove(file, ec);
       const bool ok = swap_in(fresh.string(), target.string(), marker, &why, src.stay);
       fs::remove_all(fresh, ec);

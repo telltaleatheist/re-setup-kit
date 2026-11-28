@@ -8,6 +8,15 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <thread>
+#endif
 #if defined(__APPLE__)
 #include <stdio.h>
 #include <sys/time.h>
@@ -503,6 +512,74 @@ bool take_update_note(const std::string& user_folder, UpdateNote* note) {
   std::error_code ec;
   fs::remove(p, ec);  // taken: never reported twice, whatever comes of it
   return !note->to.empty();
+}
+
+bool is_appimage(const std::string& file) {
+  std::ifstream f(file, std::ios::binary);
+  char head[11] = {};
+  if (!f.read(head, sizeof head)) return false;
+  return head[0] == 0x7f && head[1] == 'E' && head[2] == 'L' && head[3] == 'F' && head[8] == 'A' && head[9] == 'I' && head[10] == 2;
+}
+
+bool extract_appimage(const std::string& file, const std::string& to, const std::string& entry, int seconds, std::string* error) {
+#if defined(_WIN32)
+  (void)file, (void)to, (void)entry, (void)seconds;
+  return *error = "an AppImage can't be unpacked on Windows", false;
+#else
+  std::error_code ec;
+  if (fs::exists(fs::symlink_status(to, ec))) return *error = to + " is in the way", false;
+  const fs::path stage = to + ".appimage";
+  fs::remove_all(stage, ec);
+  if (!fs::create_directories(stage, ec)) return *error = "the unpacking folder could not be made (" + ec.message() + ")", false;
+  const auto fail = [&](const std::string& why) {
+    fs::remove_all(stage, ec);
+    fs::remove_all(to, ec);
+    return *error = why, false;
+  };
+  fs::permissions(file, fs::perms::owner_exec, fs::perm_options::add, ec);
+  // Only what the runtime needs: nothing of the game's (its variables could make the AppImage start the game).
+  std::vector<std::string> env = {"PATH=/usr/local/bin:/usr/bin:/bin"};
+  for (const char* name : {"HOME", "TMPDIR"})
+    if (const char* v = std::getenv(name)) env.push_back(std::string(name) + "=" + v);
+  std::vector<char*> envp;
+  for (std::string& e : env) envp.push_back(e.data());
+  envp.push_back(nullptr);
+  const std::string program = fs::absolute(file, ec).string(), flag = "--appimage-extract", in = stage.string();
+  char* argv[] = {const_cast<char*>(program.c_str()), const_cast<char*>(flag.c_str()), nullptr};
+  const pid_t pid = fork();
+  if (pid < 0) return fail("the update could not be unpacked (it could not be started)");
+  if (pid == 0) {
+    const int null = open("/dev/null", O_RDWR);
+    if (null >= 0) dup2(null, 0), dup2(null, 1), dup2(null, 2);
+    if (chdir(in.c_str()) == 0) execve(argv[0], argv, envp.data());
+    _exit(127);
+  }
+  int status = 0;
+  bool done = false;
+  for (int waited = 0; waited < seconds * 10; ++waited) {
+    const pid_t w = waitpid(pid, &status, WNOHANG);
+    if (w == pid) {
+      done = true;
+      break;
+    }
+    if (w < 0) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  if (!done) {
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
+    return fail("the update could not be unpacked: the AppImage did not finish in " + std::to_string(seconds) + " s");
+  }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    return fail("the update could not be unpacked: the AppImage's --appimage-extract failed");
+  const fs::path root = stage / "squashfs-root";
+  if (entry.empty() || !fs::exists(root / entry, ec))
+    return fail("the update could not be unpacked: it does not hold " + (entry.empty() ? std::string("the program") : entry));
+  fs::rename(root, to, ec);
+  if (ec) return fail("the unpacked update could not be moved into place (" + ec.message() + ")");
+  fs::remove_all(stage, ec);
+  return true;
+#endif
 }
 
 }  // namespace rekit

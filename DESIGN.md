@@ -400,6 +400,12 @@ for a folder install the path that marks the folder as the game's.
   - A folder elsewhere, an AppImage, a Mac app (from the release's disk
     image, swapping its Contents): `swap_in` now. A helper starts the
     game again once this process has gone.
+  - A folder elsewhere whose release has only an AppImage (the copy is
+    that AppImage unpacked): the AppImage unpacks itself
+    (`extract_appimage`: run with only `--appimage-extract` in a staging
+    folder, none of the game's environment, stopped after two minutes),
+    kept only when it holds the program the player started, then
+    swapped in as a folder.
   - Nothing changes for an unknown or development install, a copy the
     launcher installed (the launcher updates it), or a Mac app run
     translocated (the page says to move it to Applications).

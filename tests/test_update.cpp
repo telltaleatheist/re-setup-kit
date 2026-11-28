@@ -1,6 +1,7 @@
 // The update engine's logic (rekit/update.h): the catalog's homes, a releases list judged for a game, the sums, the
 // swap, the unpack, the Windows helper scripts, the choices file, the note and the count's address. No network.
 #if !defined(_WIN32)
+#include <chrono>
 #include <unistd.h>
 #endif
 #include <filesystem>
@@ -232,6 +233,50 @@ TEST(update_unpack_keeps_the_execute_bit) {
 }
 #endif
 #endif
+
+// A release with only an AppImage, for a folder copy (an unpacked AppImage; 2026-11-28 it failed "Unrecognized
+// archive format"): known by its mark; unpacked by running it with only --appimage-extract, in a staging folder, with
+// none of the game's environment, stopped when it hangs, kept only when it holds the program the player started.
+// A script stands in for the AppImage's runtime (a real one needs a squashfs image; proven on an MW3 AppImage in WSL).
+TEST(update_appimage_extract) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-appimage";
+  fs::remove_all(dir);
+  put(dir / "real", std::string("\x7f" "ELF\x02\x01\x01\x00", 8) + std::string("AI\x02", 3) + std::string(32, '\0'));
+  put(dir / "plain-elf", std::string("\x7f" "ELF\x02\x01\x01\x00", 8) + std::string(32, '\0'));
+  put(dir / "text", "#!/bin/sh\n");
+  EXPECT(rekit::is_appimage((dir / "real").string()) && !rekit::is_appimage((dir / "plain-elf").string()) &&
+         !rekit::is_appimage((dir / "text").string()) && !rekit::is_appimage((dir / "gone").string()));
+#if !defined(_WIN32)
+  std::string error;
+  put(dir / "Demo.AppImage",
+      "#!/bin/sh\n"
+      "[ \"$#\" = 1 ] && [ \"$1\" = --appimage-extract ] || exit 3\n"
+      "[ -z \"$REKIT_GAME_ONLY\" ] || exit 4\n"
+      "mkdir -p squashfs-root/usr/bin && echo new > squashfs-root/usr/bin/demo && pwd > squashfs-root/cwd.txt\n");
+  setenv("REKIT_GAME_ONLY", "1", 1);  // the game's environment: never passed on
+  const bool ok = rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out").string(), "usr/bin/demo", 20, &error);
+  std::printf("  extract: %d (%s)\n", ok, error.c_str());
+  EXPECT(ok && read(dir / "out" / "usr" / "bin" / "demo") == "new\n" && !fs::exists(dir / "out.appimage"));
+  EXPECT(read(dir / "out" / "cwd.txt").find("out.appimage") != std::string::npos);
+  EXPECT(!rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out").string(), "usr/bin/demo", 20, &error) &&
+         error.find("in the way") != std::string::npos);
+  // Not the program the player started: nothing kept.
+  EXPECT(!rekit::extract_appimage((dir / "Demo.AppImage").string(), (dir / "out2").string(), "usr/bin/other", 20, &error) &&
+         error.find("usr/bin/other") != std::string::npos && !fs::exists(dir / "out2") && !fs::exists(dir / "out2.appimage"));
+  unsetenv("REKIT_GAME_ONLY");
+  // One that hangs: stopped.
+  put(dir / "Hangs.AppImage", "#!/bin/sh\nexec sleep 30\n");
+  const auto t0 = std::chrono::steady_clock::now();
+  EXPECT(!rekit::extract_appimage((dir / "Hangs.AppImage").string(), (dir / "out3").string(), "usr/bin/demo", 1, &error) &&
+         error.find("did not finish") != std::string::npos && !fs::exists(dir / "out3.appimage"));
+  EXPECT(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10));
+  // One that fails.
+  put(dir / "Fails.AppImage", "#!/bin/sh\nexit 1\n");
+  EXPECT(!rekit::extract_appimage((dir / "Fails.AppImage").string(), (dir / "out4").string(), "usr/bin/demo", 20, &error) &&
+         error.find("failed") != std::string::npos && !fs::exists(dir / "out4"));
+#endif
+  fs::remove_all(dir);
+}
 
 TEST(update_windows_scripts) {
   const std::string s = rekit::windows_setup_script("C:\\Temp\\Demo-Setup-v1.4.0.exe", false, 4321, "C:\\Games\\Demo\\demo.exe");

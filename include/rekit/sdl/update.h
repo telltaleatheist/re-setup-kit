@@ -40,6 +40,7 @@ struct UpdateSource {
   bool usable() const { return !recipe.repo.empty() && !catalogs.empty() && !keys.empty(); }
 };
 constexpr int kBackupsKept = 5;
+constexpr int kAppImageSeconds = 120;  // an AppImage release unpacking itself for a folder copy (extract_appimage)
 constexpr const char* kUpdateMark = "rekit-update-download.txt";
 constexpr const char* kCountAgent = "game";  // the count's launcher= when a game updated itself
 
