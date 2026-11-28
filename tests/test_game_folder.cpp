@@ -172,3 +172,18 @@ TEST(game_folder_mark_refuses_what_is_not_ours) {
            error.find("never made a game's folder") != std::string::npos && !fs::exists(d / rekit::kGameFolderMark));
   }
 }
+
+// A Setup's folder holds its uninstaller (unins000.exe, .dat), which the package's record doesn't name: the Setup
+// writes the mark itself, so the mark is there and answers; without it, the folder is refused, the uninstaller named.
+TEST(game_folder_mark_a_setups_folder) {
+  std::string error, why;
+  const fs::path app = folder("mark-setup/Demo Game");
+  put(app / "demo.exe", "program");
+  EXPECT(rekit::write_manifest(app.string(), {}, nullptr, &why));
+  put(app / "unins000.exe", "uninstaller"), put(app / "unins000.dat", "its record");
+  EXPECT(!rekit::mark_game_folder(app.string(), "demo", {"install"}, &error) && error.find("unins000.") != std::string::npos);
+  EXPECT(!fs::exists(app / rekit::kGameFolderMark));
+  put(app / rekit::kGameFolderMark, "# A game's folder, made by a rebuild's launcher or the game's setup: its program and its game files.\ngame=demo\n");
+  error.clear();
+  EXPECT(rekit::mark_game_folder(app.string(), "demo", {"install"}, &error) && error.empty());
+}

@@ -69,6 +69,8 @@ bool claim_game_folder(const std::string& dir, const std::string& key, std::stri
 namespace {
 
 // A folder no game's mark ever goes in: a drive's top, a home folder, and a home's Desktop, Documents or Downloads.
+// Not every such folder is named here (a Desktop or Documents redirected into OneDrive, C:\Users\x\OneDrive\Desktop):
+// the check of what a folder holds (mark_game_folder) refuses those by their contents.
 bool never_marked(const fs::path& dir) {
   std::error_code ec;
   const fs::path d = fs::weakly_canonical(dir, ec).lexically_normal();
