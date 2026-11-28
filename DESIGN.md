@@ -477,7 +477,7 @@ family folder, with the launcher at its root.
 
 Game folder names, the same everywhere (the launcher's `game_folder_in` names):
 "MechWarrior 3", "Pirate's Moon", "MechWarrior 1 Remake", "MechWarrior 1
-Rebuild", "Inception Rebuild", "Revenge Rebuild". "Pirate's Moon" has an
+Rebuild", "Inception Rebuild", "Inception Remake", "Revenge Rebuild". "Pirate's Moon" has an
 apostrophe: every Setup `[Code]` string, batch script and shell command quotes
 it, and each piece that builds these paths has a test with that name.
 
@@ -695,7 +695,7 @@ built-in ones:
 
 Names from 2026-11-28: `<Name>-v<version>-<platform>` and
 `<Name>-Setup-v<version>.exe`, with no tag prefix repeated: Mech3, Mech3-PM,
-Mech1-Remake, Mech1, Inception, Revenge, BattleTech-Launcher.
+Mech1-Remake, Mech1, Inception, Inception-Remake, Revenge, BattleTech-Launcher.
 
 ## Settings (2026-11-28)
 
