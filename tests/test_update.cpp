@@ -399,3 +399,39 @@ TEST(update_choices_note_and_count) {
   EXPECT(rekit::update_count_url("https://s.example/c?x=1", "de mo", "", "1.4", true, "game") ==
          "https://s.example/c?x=1&kind=update&game=de_mo&from=unknown&to=1.4&launcher=game&src=github");
 }
+
+// The kit's update.log: kept to the last five updates (a line marked "== " after the time starts one) and 200 lines at
+// most; each step one line; appending to what an earlier run left (the restart) keeps it.
+TEST(update_log_trimmed_to_five_updates_and_200_lines) {
+  const std::string at = "2026-11-28 14:12:26 ";
+  std::vector<std::string> lines = {at + "a line before any update"};
+  for (int u = 1; u <= 7; ++u)
+    for (const char* step : {"== UPDATE NOW", "downloaded", "updated"}) lines.push_back(at + step + " " + std::to_string(u));
+  const std::vector<std::string> kept = rekit::trim_update_log(lines, 5, 200);
+  EXPECT(kept.size() == 15 && kept.front() == at + "== UPDATE NOW 3" && kept.back() == at + "updated 7");
+  const std::vector<std::string> few = rekit::trim_update_log({lines.begin(), lines.begin() + 7}, 5, 200);  // two updates
+  EXPECT(few.size() == 7 && few.front() == at + "a line before any update");
+  std::vector<std::string> long_one = {at + "== UPDATE NOW 1"};
+  for (int i = 0; i < 250; ++i) long_one.push_back(at + "step " + std::to_string(i));
+  const std::vector<std::string> capped = rekit::trim_update_log(long_one, 5, 200);
+  EXPECT(capped.size() == 200 && capped.back() == at + "step 249");
+  EXPECT(rekit::trim_update_log({}, 5, 200).empty());
+
+  const fs::path user = fs::path(REKIT_TEST_TMP) / "update-log" / "user";
+  std::error_code ec;
+  fs::remove_all(user, ec);
+  EXPECT(!rekit::append_update_log("", "nowhere"));
+  for (int u = 1; u <= 7; ++u) {
+    EXPECT(rekit::append_update_log(user.string(), "UPDATE NOW: " + std::to_string(u), true));
+    EXPECT(rekit::append_update_log(user.string(), "two\nlines"));
+  }
+  EXPECT(rekit::append_update_log(user.string(), "finished 6 to 7"));  // the next start, after the restart
+  std::ifstream in(user / rekit::kUpdateLogName, std::ios::binary);
+  std::vector<std::string> got;
+  for (std::string l; std::getline(in, l);) got.push_back(l);
+  size_t starts = 0;
+  for (const std::string& l : got) starts += l.find(" == UPDATE NOW: ") == 19;
+  EXPECT(got.size() == 11 && starts == 5);
+  EXPECT(got.size() == 11 && got[0].substr(19) == " == UPDATE NOW: 3" && got[1].substr(20) == "two lines" && got[10].substr(20) == "finished 6 to 7");
+  EXPECT(!fs::exists(user / (std::string(rekit::kUpdateLogName) + ".new")));
+}

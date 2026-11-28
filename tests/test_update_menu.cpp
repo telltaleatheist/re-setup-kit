@@ -257,6 +257,21 @@ TEST(update_menu_update_now) {
   EXPECT(fs::exists(user / "Backups") && host.logged("menu: updated:"));
   EXPECT(host.logged("menu: update: downloaded Demo-v1.4.0.AppImage from ") && host.logged("SHA256SUMS signed with the game's key") &&
          host.logged("menu: update: swapped in (") && !host.logged("the swap runs once"));
+  // The kit's own update.log has the steps, the first marked; the restarted program's report (its start-up check, here
+  // called as it calls it) adds "finished", and the lines from before the restart are still there.
+  const fs::path log = user / rekit::kUpdateLogName;
+  const std::string before = update_world::read(log);
+  const size_t now_at = before.find("== UPDATE NOW: 1.4.0 (appimage), this copy 1.2.0\n"), got_at = before.find("downloaded Demo-v1.4.0.AppImage from "),
+               swap_at = before.find("swapped in (appimage), restarting\n"), done_at = before.find("updated: ");
+  EXPECT(now_at != std::string::npos && got_at != std::string::npos && swap_at != std::string::npos && done_at != std::string::npos);
+  EXPECT(now_at < got_at && got_at < swap_at && swap_at < done_at);
+  EXPECT(before.size() > 20 && before[4] == '-' && before[13] == ':' && before[19] == ' ');  // "2026-11-28 14:12:26 "
+  rekit::sdl::UpdateSource restarted = w.src;
+  restarted.recipe.tag = "v1.4.0";
+  std::string fin;
+  rekit::sdl::report_finished_update(restarted, user.string(), nullptr, &fin);
+  const std::string after = update_world::read(log);
+  EXPECT(!fin.empty() && after.rfind(before, 0) == 0 && after.find("finished " + fin + "\n", before.size()) != std::string::npos);
 }
 #endif
 

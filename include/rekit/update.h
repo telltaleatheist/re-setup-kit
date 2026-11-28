@@ -193,4 +193,17 @@ struct UpdateNote {
 bool write_update_note(const std::string& user_folder, const UpdateNote& note);
 bool take_update_note(const std::string& user_folder, UpdateNote* note);
 
+// The kit's own update log, update.log in the user folder: each update's steps, one line each after the local time
+// ("2026-11-28 14:12:26 "), appended by the game that updates and by the next start that reports it, so it is kept
+// across the restart (a game's own log may start anew each time, and a restarted Mac app's output goes nowhere). An
+// update's first line (UPDATE NOW) is marked "== " after the time. Trimmed to the last kUpdateLogUpdates updates and at
+// most kUpdateLogLines lines. Writing it never stops an update: false only says the line was not kept.
+inline constexpr const char* kUpdateLogName = "update.log";
+inline constexpr size_t kUpdateLogUpdates = 5;
+inline constexpr size_t kUpdateLogLines = 200;
+bool append_update_log(const std::string& user_folder, const std::string& line, bool starts_update = false);
+// The trim on its own: from the `updates`-th last update's first line (lines before any update kept only while there
+// are fewer), then the last `max_lines`.
+std::vector<std::string> trim_update_log(const std::vector<std::string>& lines, size_t updates, size_t max_lines);
+
 }  // namespace rekit

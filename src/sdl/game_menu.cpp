@@ -359,6 +359,8 @@ struct GameMenu::Impl {
     if (h.log) h.log(s);
     else std::printf("rekit: %s\n", s.c_str());
   }
+  // An update's step in the kit's own update.log too (rekit/update.h), kept across the restart.
+  void ulog(const std::string& s, bool starts_update = false) { append_update_log(h.user_folder, s, starts_update); }
   uint64_t now() const { return h.now_ms ? h.now_ms() : SDL_GetTicks(); }
   std::vector<TestKey> test_keys;
   size_t test_next = 0;
@@ -758,6 +760,7 @@ struct GameMenu::Impl {
       return;
     }
     log("menu: UPDATE NOW: " + version_number(upd.tag) + " (" + install_kind_name(h.install) + ")");
+    ulog("UPDATE NOW: " + version_number(upd.tag) + " (" + install_kind_name(h.install) + "), this copy " + have(), true);
     worker = std::thread([this, check = upd, counts = upd_counts] {
       std::string error, file;
       bool github = false, cancelled = false;
@@ -786,18 +789,23 @@ struct GameMenu::Impl {
       log("menu: checked: " + upd.words);  // the page says it
       return;
     }
-    if (!work_got.empty()) log("menu: update: downloaded " + work_got + "; SHA256SUMS signed with the game's key, its checksum matches");
+    if (!work_got.empty()) {
+      const std::string got = "downloaded " + work_got + "; SHA256SUMS signed with the game's key, its checksum matches";
+      log("menu: update: " + got), ulog(got);
+    }
     if (work_install.quit) {
       const bool later = h.install == InstallKind::kWindowsSetupUser || h.install == InstallKind::kWindowsSetupMachine ||
                          (h.install == InstallKind::kFolder && kWindows);
-      log(later ? "menu: update: the swap runs once the game has closed (" + std::string(install_kind_name(h.install)) + ")"
-                : "menu: update: swapped in (" + std::string(install_kind_name(h.install)) + "), restarting");
-      log("menu: updated: " + work_install.words + (work_install.backup.empty() ? "" : " (backup: " + work_install.backup + ")"));
+      const std::string step = later ? "the swap runs once the game has closed (" + std::string(install_kind_name(h.install)) + ")"
+                                     : "swapped in (" + std::string(install_kind_name(h.install)) + "), restarting";
+      const std::string done = "updated: " + work_install.words + (work_install.backup.empty() ? "" : " (backup: " + work_install.backup + ")");
+      log("menu: update: " + step), ulog(step);
+      log("menu: " + done), ulog(done);
       hide();
       return quit_game();
     }
     const std::string why = work_error.empty() ? work_install.words : work_error;
-    log("menu: no update: " + why);
+    log("menu: no update: " + why), ulog("no update: " + why);
     confirm_update = false;
     if (open) say(why, true);
   }

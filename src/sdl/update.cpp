@@ -404,18 +404,23 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
   if (!take_update_note(user_folder, &n)) return {};
   const int got_there = compare_versions(n.to, version_number(src.recipe.tag));
   if (got_there > 0) {  // still the older program: the update did not finish (not counted); the helper's reason, logged
+    append_update_log(user_folder, "did not finish: " + n.from + " to " + n.to + " (this is " + version_number(src.recipe.tag) + ")");
     std::string error;
     if (const std::string dir = update_dir(src.temp, src.recipe.key, &error); !dir.empty()) {
       const fs::path why = fs::path(dir) / kUpdateFailedName;
       std::string said = read_text(why);
       while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) said.pop_back();
-      if (!said.empty()) std::printf("rekit: update: %s\n", said.c_str());
+      if (!said.empty()) std::printf("rekit: update: %s\n", said.c_str()), append_update_log(user_folder, "the helper said: " + said);
       std::error_code ec;
       fs::remove(why, ec);
     }
     return n.to;
   }
-  if (got_there == 0 && finished) *finished = n.from + " to " + n.to + (n.github ? " (github)" : " (mirror)");
+  if (got_there == 0) {
+    const std::string fin = n.from + " to " + n.to + (n.github ? " (github)" : " (mirror)");
+    append_update_log(user_folder, "finished " + fin);
+    if (finished) *finished = fin;
+  }
   if (got_there != 0 || n.counts.empty() || kit_test_mode()) return {};
   std::string error;
   const std::string dir = update_dir(src.temp, src.recipe.key, &error);

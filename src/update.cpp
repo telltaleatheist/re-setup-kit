@@ -584,6 +584,71 @@ bool take_update_note(const std::string& user_folder, UpdateNote* note) {
   return !note->to.empty();
 }
 
+namespace {
+
+constexpr size_t kLogTime = 20;  // "2026-11-28 14:12:26 "
+
+bool starts_update_line(const std::string& line) { return line.size() >= kLogTime + 3 && line.compare(kLogTime, 3, "== ") == 0; }
+
+std::string log_time() {
+  const std::time_t now = std::time(nullptr);
+  std::tm local{};
+#if defined(_WIN32)
+  localtime_s(&local, &now);
+#else
+  localtime_r(&now, &local);
+#endif
+  char at[32];
+  std::strftime(at, sizeof at, "%Y-%m-%d %H:%M:%S ", &local);
+  return at;
+}
+
+}  // namespace
+
+std::vector<std::string> trim_update_log(const std::vector<std::string>& lines, size_t updates, size_t max_lines) {
+  size_t from = 0, seen = 0;
+  for (size_t i = lines.size(); i-- > 0;)
+    if (starts_update_line(lines[i]) && ++seen == updates) {
+      from = i;
+      break;
+    }
+  if (lines.size() - from > max_lines) from = lines.size() - max_lines;
+  return std::vector<std::string>(lines.begin() + static_cast<std::ptrdiff_t>(from), lines.end());
+}
+
+bool append_update_log(const std::string& user_folder, const std::string& line, bool starts_update) {
+  if (user_folder.empty()) return false;
+  std::error_code ec;
+  fs::create_directories(user_folder, ec);
+  const fs::path file = fs::path(user_folder) / kUpdateLogName, fresh = fs::path(user_folder) / (std::string(kUpdateLogName) + ".new");
+  std::vector<std::string> lines;
+  {
+    std::ifstream in(file, std::ios::binary);
+    for (std::string l; std::getline(in, l);) {
+      if (!l.empty() && l.back() == '\r') l.pop_back();
+      lines.push_back(l);
+    }
+  }
+  std::string said = line;
+  for (char& ch : said)
+    if (ch == '\n' || ch == '\r') ch = ' ';  // one step, one line
+  lines.push_back(log_time() + (starts_update ? "== " : "") + said);
+  lines = trim_update_log(lines, kUpdateLogUpdates, kUpdateLogLines);
+  {
+    std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+    for (const std::string& l : lines) out << l << '\n';
+    if (!out) {
+      out.close();
+      fs::remove(fresh, ec);
+      return false;
+    }
+  }
+  fs::rename(fresh, file, ec);  // whole or not at all
+  if (!ec) return true;
+  fs::remove(fresh, ec);
+  return false;
+}
+
 bool is_appimage(const std::string& file) {
   std::ifstream f(file, std::ios::binary);
   char head[11] = {};
