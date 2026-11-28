@@ -27,6 +27,10 @@ struct UpdateSource {
   std::vector<std::string> keep;
   // When set, asked at backup time instead of `keep` (saves made after the start, loose files a pattern would miss).
   std::function<std::vector<std::string>()> keep_now;
+  // kFolder: entries directly in the program's folder that stay with the installed copy across an update (moved into
+  // the new copy, never removed with the old; swap_in). "install": the original game's files beside the program (one
+  // location per game). Never in a release: one holding a name here is refused.
+  std::vector<std::string> stay = {"install"};
   std::vector<std::string> restart_args;  // the restarted program's arguments
   // --- For checks.
   std::string temp;          // the downloads' folder's parent; "": the system's temp folder

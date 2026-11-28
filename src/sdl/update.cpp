@@ -1,5 +1,6 @@
 #include "rekit/sdl/update.h"
 
+#include <cstdio>
 #include <SDL3/SDL.h>
 
 #include <atomic>
@@ -257,6 +258,8 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
   if (const std::string why = update_blocked(src, kind); !why.empty()) return r.words = why, r;
   std::string marker;
   const fs::path target = update_target(src, kind, self, &marker);
+  if (kind == InstallKind::kFolder)  // an earlier try stopped part way: its stayed entries back before its leftovers go
+    for (const std::string& line : mend_stay(target.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
   // The player's files first: nothing changes when they could not be copied.
   const std::vector<std::string> keep = src.keep_now ? src.keep_now() : src.keep;
   if (!keep.empty()) {
@@ -283,7 +286,12 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
         std::string why;
         if (!unpack_release(file, fresh.string(), &why)) return r.words = "The update could not be unpacked: " + why, r;
         fs::remove(file, ec);
-        script = windows_folder_script(u8(fresh), u8(target), own_pid(), src.no_restart ? "" : u8(fs::path(self)));
+        for (const std::string& n : src.stay)
+          if (!n.empty() && fs::exists(fs::symlink_status(fresh / n, ec))) {
+            fs::remove_all(fresh, ec);
+            return r.words = "The update holds " + n + ", which stays with this copy (no release ships it): nothing was changed.", r;
+          }
+        script = windows_folder_script(u8(fresh), u8(target), own_pid(), src.no_restart ? "" : u8(fs::path(self)), src.stay);
       } else {
         script = windows_setup_script(u8(fs::path(file)), kind == InstallKind::kWindowsSetupMachine, own_pid(),
                                       src.no_restart ? "" : u8(fs::path(self)));
@@ -318,7 +326,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       std::string why;
       if (!unpack_release(file, fresh.string(), &why)) return r.words = "The update could not be unpacked: " + why, r;
       fs::remove(file, ec);
-      const bool ok = swap_in(fresh.string(), target.string(), marker, &why);
+      const bool ok = swap_in(fresh.string(), target.string(), marker, &why, src.stay);
       fs::remove_all(fresh, ec);
       if (!ok) return r.words = "The update could not be put in place: " + why, r;
       // The new program must run before the restart asks it to (2026-11-28: one without its execute bit did nothing).
@@ -395,6 +403,12 @@ struct StartUpdateCheck::State {
 StartUpdateCheck::StartUpdateCheck(UpdateSource src, std::string user_folder) : state_(std::make_shared<State>()) {
   if (const char* base = SDL_GetBasePath()) load_kit_settings(base, user_folder, nullptr);  // the game's menu may read them first
   if (const KitSettings ks = kit_settings(); !ks.catalogs.empty() && !src.allow_file) src.catalogs = ks.catalogs;
+  // A folder update that stopped part way (a crash between its steps): what stays with the copy, back in its folder.
+  if (const std::string self = self_path(); !self.empty() && !src.stay.empty()) {
+    const fs::path folder = src.target.empty() ? fs::path(self).parent_path() : fs::path(src.target);
+    const std::string marker = src.marker.empty() ? fs::path(self).lexically_relative(folder).generic_string() : src.marker;
+    for (const std::string& line : mend_stay(folder.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
+  }
   if (!src.usable() || user_folder.empty()) {
     state_->done = true;
     return;

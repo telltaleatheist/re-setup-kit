@@ -216,9 +216,37 @@ std::string sums_line(const std::string& sums, const std::string& name) {
   return {};
 }
 
-bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error) {
+namespace {
+// A name that stays across an update: one entry directly in the folder ("install"), never a path.
+bool stay_name(const std::string& n) { return !n.empty() && n != "." && n != ".." && n.find_first_of("/\\") == std::string::npos; }
+bool there(const fs::path& p) {
+  std::error_code ec;
+  return fs::exists(fs::symlink_status(p, ec));
+}
+}  // namespace
+
+std::vector<std::string> mend_stay(const std::string& target, const std::vector<std::string>& stay, const std::string& marker) {
+  std::vector<std::string> said;
+  std::error_code ec;
+  const fs::path to(target);
+  if (stay.empty() || marker.empty() || !fs::is_directory(to, ec)) return said;
+  for (const fs::path& side : {fs::path(target + ".new"), fs::path(target + ".old")}) {
+    if (!fs::is_directory(side, ec) || !there(side / marker)) continue;
+    for (const std::string& n : stay) {
+      if (!stay_name(n) || there(to / n) || !there(side / n)) continue;
+      fs::rename(side / n, to / n, ec);
+      said.push_back(ec ? (side / n).string() + " could not be moved back into " + to.string() + " (" + ec.message() + ")"
+                        : (side / n).string() + " moved back into " + to.string() + " (an update had stopped part way)");
+    }
+  }
+  return said;
+}
+
+bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error,
+             const std::vector<std::string>& stay) {
   std::error_code ec;
   const fs::path to(target), staged(target + ".new"), old(target + ".old");
+  mend_stay(target, stay, marker);  // a stopped try's stayed entries back first: the leftovers below are then cleared
   if (!fs::exists(fresh, ec)) return *error = "the new copy is not there: " + fresh, false;
   if (!fs::exists(to, ec)) return *error = "the program to replace is not there: " + target, false;
   for (const fs::path& left : {staged, old}) {  // an earlier try's leftovers, cleared only when they are ours
@@ -245,9 +273,34 @@ bool swap_in(const std::string& fresh, const std::string& target, const std::str
     return true;
   }
 #endif
+  // What stays with the installed copy goes into the new one before the old moves aside (and is never removed with it).
+  std::vector<std::string> carried;
+  const auto carry_back = [&]() {
+    std::error_code back;
+    for (const std::string& n : carried) fs::rename(staged / n, to / n, back);
+  };
+  if (fs::is_directory(to, ec)) {
+    for (const std::string& n : stay)
+      if (stay_name(n) && there(staged / n)) {
+        fs::remove_all(staged, ec);
+        return *error = "the new copy holds " + n + ", which stays with the installed copy (no release ships it)", false;
+      }
+    for (const std::string& n : stay) {
+      if (!stay_name(n) || !there(to / n)) continue;
+      fs::rename(to / n, staged / n, ec);
+      if (ec) {
+        const std::string why = ec.message();
+        carry_back();
+        fs::remove_all(staged, ec);
+        return *error = (to / n).string() + " could not be carried into the new copy (" + why + "); nothing changed", false;
+      }
+      carried.push_back(n);
+    }
+  }
   fs::rename(to, old, ec);
   if (ec) {
     const std::string why = ec.message();
+    carry_back();
     fs::remove_all(staged, ec);
     return *error = "the old copy could not be moved aside (" + why + ")", false;
   }
@@ -256,6 +309,7 @@ bool swap_in(const std::string& fresh, const std::string& target, const std::str
     const std::string why = ec.message();
     std::error_code back;
     fs::rename(old, to, back);  // the old one back in its place
+    carry_back();
     fs::remove_all(staged, back);
     return *error = "the new copy could not be put in place (" + why + "); the old one is kept", false;
   }
@@ -395,12 +449,25 @@ std::string windows_setup_script(const std::string& setup, bool all_users, unsig
          (all_users ? "/ALLUSERS" : "/CURRENTUSER") + "\r\ndel \"" + setup + "\" >nul 2>nul\r\n" + finish(restart);
 }
 
-std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart) {
+std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart,
+                                  const std::vector<std::string>& stay) {
   if (!script_safe(fresh) || !script_safe(target) || !script_safe(restart)) return {};
-  const std::string old = target + ".old";
-  return wait_for(pid) + "if exist \"" + old + "\" goto keep\r\nmove \"" + target + "\" \"" + old + "\" >nul || goto keep\r\nmove \"" +
-         fresh + "\" \"" + target + "\" >nul || (move \"" + old + "\" \"" + target + "\" >nul & goto keep)\r\nrd /s /q \"" + old +
-         "\"\r\n:keep\r\n" + finish(restart);
+  std::vector<std::string> names;
+  for (const std::string& n : stay)
+    if (stay_name(n)) {
+      if (!script_safe(n)) return {};
+      names.push_back(n);
+    }
+  const std::string old = target + ".old", undo = names.empty() ? "keep" : "back";
+  std::string carry, back;  // what stays: into the new copy first, back into the old on a failure
+  for (const std::string& n : names) {
+    const std::string in = "\"" + target + "\\" + n + "\"", out = "\"" + fresh + "\\" + n + "\"";
+    carry += "if exist " + in + " move " + in + " " + out + " >nul || goto back\r\n";
+    back += "if exist " + out + " if not exist " + in + " move " + out + " " + in + " >nul\r\n";
+  }
+  return wait_for(pid) + "if exist \"" + old + "\" goto keep\r\n" + carry + "move \"" + target + "\" \"" + old + "\" >nul || goto " +
+         undo + "\r\nmove \"" + fresh + "\" \"" + target + "\" >nul || (move \"" + old + "\" \"" + target + "\" >nul & goto " + undo +
+         ")\r\nrd /s /q \"" + old + "\"\r\n" + (names.empty() ? "" : "goto keep\r\n:back\r\n" + back) + ":keep\r\n" + finish(restart);
 }
 
 std::vector<std::string> posix_restart_command(unsigned long pid, const std::vector<std::string>& restart) {

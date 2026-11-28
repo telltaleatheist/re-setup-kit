@@ -99,7 +99,18 @@ std::string sums_line(const std::string& sums, const std::string& name);
 // and removes what was copied, so the program is never half replaced. False with `error`. Nothing outside `target`
 // and those two siblings is touched; a leftover .new or .old from an earlier try is removed only when it is a file or
 // holds `marker` (a path inside, "Contents/MacOS/mw3", "mw3.exe"), else it is the player's and the swap stops.
-bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error);
+//
+// `stay` (a folder target): entries directly in `target` that stay with the installed copy, such as the original game's
+// files in install/ (one location per game, 2026-11-28). Each is moved (never copied) into the new copy before the old
+// one goes aside, and moved back on any failure. A new copy that holds one of those names is refused: no release
+// ships them. A leftover .new or .old holding a stayed entry is mended first (mend_stay), never cleared with it.
+bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error,
+             const std::vector<std::string>& stay = {});
+
+// After an update stopped between its steps (a crash, a power cut): each `stay` entry missing from `target` and found
+// in <target>.new or <target>.old, when that sibling holds `marker` (the game's, as swap_in's), moved back into
+// `target`. Returns a line for each entry moved back (for the game's log); nothing happens when `target` is missing.
+std::vector<std::string> mend_stay(const std::string& target, const std::vector<std::string>& stay, const std::string& marker);
 
 // The player's files are backed up before an update changes anything with rekit/backup.h (back_up).
 
@@ -134,7 +145,10 @@ bool unpack_release(const std::string& archive, const std::string& to, std::stri
 // then `restart` started and the script and the download removed. Paths are UTF-8, and the script (written as UTF-8,
 // no BOM) sets cmd's code page to 65001 first. "" when a path holds a character the script can't carry (% or ").
 std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart);
-std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart);
+// `stay`: as swap_in's, moved from `target` into `fresh` before the old copy moves aside (so before it is removed), and
+// back on a failure.
+std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart,
+                                  const std::vector<std::string>& stay = {});
 
 // Elsewhere: /bin/sh's arguments that wait for process `pid` to end (at most two minutes), then start `restart` (a
 // program and its arguments, each passed as one word, never read by the shell).

@@ -137,6 +137,62 @@ TEST(update_swap_in) {
   EXPECT(!rekit::swap_in((dir / "gone").string(), (dir / "Game").string(), "demo.exe", &error));
 }
 
+// What stays with the installed copy (install/: the original game's files beside the program, 2026-11-28): carried
+// into the new copy, never removed with the old; back where it was when the swap fails part way; a release holding it
+// refused; a try that stopped between its steps mended (mend_stay) from <target>.new or .old, a stranger's left alone.
+TEST(update_swap_in_keeps_what_stays) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-stay";
+  const auto clear = [&]() {  // a broken swap may leave a folder without write permission: given back, then removed
+    std::error_code e;
+    for (auto it = fs::recursive_directory_iterator(dir, e); !e && it != fs::recursive_directory_iterator(); it.increment(e))
+      fs::permissions(it->path(), fs::perms::owner_all, e);
+    fs::remove_all(dir, e);
+  };
+  clear();
+  std::string error;
+  const std::vector<std::string> stay = {"install", "saves"};
+  put(dir / "Game" / "demo.exe", "old"), put(dir / "Game" / "install" / "a.dat", "original");
+  put(dir / "fresh" / "demo.exe", "new");
+  EXPECT(rekit::swap_in((dir / "fresh").string(), (dir / "Game").string(), "demo.exe", &error, stay));
+  EXPECT(read(dir / "Game" / "demo.exe") == "new" && read(dir / "Game" / "install" / "a.dat") == "original");
+  EXPECT(!fs::exists(dir / "Game.new") && !fs::exists(dir / "Game.old"));
+  // A release that ships a stayed name: refused, nothing changed.
+  put(dir / "bad" / "demo.exe", "newer"), put(dir / "bad" / "install" / "x", "x");
+  EXPECT(!rekit::swap_in((dir / "bad").string(), (dir / "Game").string(), "demo.exe", &error, stay) &&
+         error.find("no release ships it") != std::string::npos);
+  EXPECT(read(dir / "Game" / "demo.exe") == "new" && read(dir / "Game" / "install" / "a.dat") == "original" && !fs::exists(dir / "Game.new"));
+#if !defined(_WIN32)
+  // Failing part way: install/ carried, then saves/ can't move (a folder without write permission can't change its
+  // parent); install/ goes back, the old copy stays as it was.
+  put(dir / "Game" / "saves" / "s1", "save");
+  std::error_code pe;  // never throws: a broken swap may have taken the folder away
+  fs::permissions(dir / "Game" / "saves", fs::perms::owner_read | fs::perms::owner_exec, pe);
+  put(dir / "fresh2" / "demo.exe", "newest");
+  const bool failed = !rekit::swap_in((dir / "fresh2").string(), (dir / "Game").string(), "demo.exe", &error, stay);
+  fs::permissions(dir / "Game" / "saves", fs::perms::owner_all, pe);
+  std::printf("  part way: failed %d (%s)\n", failed, error.c_str());
+  EXPECT(failed && error.find("could not be carried") != std::string::npos);
+  EXPECT(read(dir / "Game" / "demo.exe") == "new" && read(dir / "Game" / "install" / "a.dat") == "original" &&
+         read(dir / "Game" / "saves" / "s1") == "save" && !fs::exists(dir / "Game.new") && !fs::exists(dir / "Game.old"));
+#endif
+  // Stopped between the steps: install/ left in Game.new (the carry done, the swap not), saves/ in Game.old.
+  fs::remove_all(dir / "Game" / "install"), fs::remove_all(dir / "Game" / "saves");
+  put(dir / "Game.new" / "demo.exe", "newest"), put(dir / "Game.new" / "install" / "a.dat", "original");
+  put(dir / "Game.old" / "demo.exe", "old"), put(dir / "Game.old" / "saves" / "s1", "save");
+  const std::vector<std::string> said = rekit::mend_stay((dir / "Game").string(), stay, "demo.exe");
+  for (const std::string& line : said) std::printf("  mend: %s\n", line.c_str());
+  EXPECT(said.size() == 2 && read(dir / "Game" / "install" / "a.dat") == "original" && read(dir / "Game" / "saves" / "s1") == "save");
+  EXPECT(rekit::mend_stay((dir / "Game").string(), stay, "demo.exe").empty());  // once
+  // The next swap then clears the leftovers (they are the game's) and keeps install/.
+  EXPECT(rekit::swap_in((dir / "fresh2").string(), (dir / "Game").string(), "demo.exe", &error, stay));
+  EXPECT(read(dir / "Game" / "demo.exe") == "newest" && read(dir / "Game" / "install" / "a.dat") == "original");
+  // A stranger's Game.new (no demo.exe) is not taken from.
+  fs::remove_all(dir / "Game" / "install");
+  put(dir / "Game.new" / "install" / "theirs", "t");
+  EXPECT(rekit::mend_stay((dir / "Game").string(), stay, "demo.exe").empty() && !fs::exists(dir / "Game" / "install"));
+  clear();
+}
+
 #if REKIT_HAVE_LIBARCHIVE
 TEST(update_unpacks_a_release) {
   const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-unpack";
@@ -196,6 +252,14 @@ TEST(update_windows_scripts) {
   EXPECT(s.find("cd /d \"%~dp0\"") != std::string::npos);
   EXPECT(rekit::windows_setup_script("C:\\s.exe", false, 1, "C:\\demo.exe").find("start \"\" /d \"C:\\\" \"C:\\demo.exe\"") != std::string::npos);
   EXPECT(rekit::windows_setup_script("C:\\100%\\s.exe", false, 1, "").empty() && rekit::windows_folder_script("a\"b", "c", 1, "").empty());
+  // What stays: moved into the new copy before the old moves aside (and before the old is removed), back on a failure.
+  const std::string k = rekit::windows_folder_script("C:\\Games\\Demo.new", "C:\\Games\\Demo", 7, "", {"install"});
+  const size_t carry = k.find("if exist \"C:\\Games\\Demo\\install\" move \"C:\\Games\\Demo\\install\" \"C:\\Games\\Demo.new\\install\" >nul || goto back");
+  EXPECT(carry != std::string::npos && carry < k.find("move \"C:\\Games\\Demo\" \"C:\\Games\\Demo.old\" >nul || goto back") &&
+         carry < k.find("rd /s /q"));
+  EXPECT(k.find("& goto back)") != std::string::npos && k.find(":back\r\nif exist \"C:\\Games\\Demo.new\\install\" if not exist \"C:\\Games\\Demo\\install\" move ") != std::string::npos);
+  EXPECT(k.find("rd /s /q") < k.find(":back") && k.find("goto keep\r\n:back") != std::string::npos);
+  EXPECT(rekit::windows_folder_script("a", "b", 1, "", {"in%stall"}).empty());
 }
 
 TEST(update_choices_note_and_count) {

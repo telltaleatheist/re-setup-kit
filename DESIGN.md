@@ -403,6 +403,14 @@ for a folder install the path that marks the folder as the game's.
   - Nothing changes for an unknown or development install, a copy the
     launcher installed (the launcher updates it), or a Mac app run
     translocated (the page says to move it to Applications).
+  - A folder (Windows or elsewhere) keeps what stays with it
+    (`UpdateSource::stay`, default `install`: the original game's files
+    beside the program, one location per game): each entry is moved
+    into the new copy before the old one goes aside, and back on any
+    failure. A release holding one of those names is refused. An update
+    that stopped between its steps is mended at the next start
+    (`mend_stay`: an entry left in `<folder>.new` or `.old` moved back,
+    and logged).
 
   The game then quits through `hooks.quit` (null pushes
   `SDL_EVENT_QUIT`).
