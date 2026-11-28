@@ -136,6 +136,8 @@ TEST(needs_fall_back_to_the_user_folder) {
 TEST(needs_one_writer_wins) {
   Home h("needs_writers");
   const fs::path l = fs::path(rekit::default_family_root(false)) / "MechWarrior 3", part = l / "install.part";
+  // A failed install into a folder it made: the folder is gone again.
+  EXPECT(!go([](const std::string&, std::string* w) { return *w = "no", false; }).ok && !fs::exists(l));
   std::string why;
   EXPECT(rekit::claim_game_folder(l.string(), "mw3", &why));
   fills = 0;

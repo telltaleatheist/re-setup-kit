@@ -112,12 +112,14 @@ NeedInstall install_need(const std::string& folder_name, const std::string& fold
   std::error_code ec;
   // The place: that game's own folder in the family root, else its user folder.
   std::string why, place;
+  bool made = false;  // the game folder made here: removed again when nothing comes of it
   const std::string root = need_root(all_users, &why);
   if (!root.empty() && !folder_name.empty()) {
     const std::string l = (fs::path(root) / folder_name).string();
     std::string claim;
+    made = !fs::exists(l, ec);
     if (claim_game_folder(l, folder_key, &claim)) place = l;
-    else why = claim;
+    else why = claim, made = false;
   }
   if (place.empty()) {
     const std::string settings = family_settings_root();
@@ -152,8 +154,19 @@ NeedInstall install_need(const std::string& folder_name, const std::string& fold
   } catch (const std::exception& e) {
     fill_why = e.what();
   }
+  // Only a folder made here, holding nothing but the marks claim_game_folder wrote, is removed: never one with anything else in it.
+  const auto unmake = [&] {
+    if (!made) return;
+    for (fs::directory_iterator it(place, ec), end; !ec && it != end; it.increment(ec))
+      if (it->path().filename() != kGameFolderMark && it->path().filename() != kGamesFolderMark) return;
+    if (ec) return;
+    fs::remove(fs::path(place) / kGameFolderMark, ec);
+    fs::remove(fs::path(place) / kGamesFolderMark, ec);  // claim_game_folder's, both
+    fs::remove(place, ec);
+  };
   if (!filled || !fs::is_directory(inner, ec)) {
     fs::remove_all(part, ec);
+    unmake();
     r.cancelled = fill_why == "cancelled";
     return r.why = fill_why.empty() ? std::string("the files could not be installed") : fill_why, r;
   }
