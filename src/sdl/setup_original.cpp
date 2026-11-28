@@ -230,16 +230,18 @@ InstallResult fetch_original(const std::vector<OriginalSource>& sources, const s
   InstallResult r;
   std::string why;
   std::error_code ec;
+  bool damaged = false;  // one came whole but wrong (its size or its SHA-256)
   for (size_t n = 0; n < sources.size(); ++n) {
     const OriginalSource& s = sources[n];
     const fs::path file = fs::path(dir) / s.name;
     const double from = static_cast<double>(n) / static_cast<double>(sources.size());
     const double span = 1.0 / static_cast<double>(sources.size());
-    bool cancelled = false;
+    bool cancelled = false, arrived = true;
     std::string bad;
     const auto bar = [&](double f) { return progress({"Getting the original game files", from + span * 0.9 * f, s.name}); };
     if (!fetch_url(s.url, file.string(), s.size, 0, allow_file, bar, &bad, &cancelled)) {
       if (cancelled) return fs::remove(file, ec), r.cancelled = true, r.summary = "The download was canceled.", r;
+      arrived = false;
     } else if (const uint64_t got = static_cast<uint64_t>(fs::file_size(file, ec)); ec || got != s.size) {
       bad = "it is " + std::to_string(ec ? 0 : got) + " bytes, not " + std::to_string(s.size);
     } else if (!progress({"Checking the original game files", from + span * 0.95, s.name})) {
@@ -251,9 +253,14 @@ InstallResult fetch_original(const std::vector<OriginalSource>& sources, const s
       return r;
     }
     why += (why.empty() ? "" : "; ") + bad;
+    damaged = damaged || arrived;
     fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
   }
-  r.summary = why.empty() ? "no source" : why;
+  // The player's words; the reasons (a checksum, a byte count, curl's words) go to the log.
+  r.summary = why.empty() ? "there is nothing to download"
+              : damaged   ? "the file arrived damaged"
+                          : "it could not be fetched (check the internet connection)";
+  r.detail = why;
   return r;
 }
 

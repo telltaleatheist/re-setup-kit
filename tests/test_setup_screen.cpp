@@ -406,7 +406,7 @@ TEST(setup_screen_downloads_the_original_files) {
   const std::vector<Case> cases = {
       {"good", "[" + src("demo.adf", sum, disk.size()) + "]", true, "original: downloaded demo.adf"},
       {"sum", "[" + src("demo.adf", bad_sum, disk.size()) + "]", false,
-       "status The game files could not be downloaded (it does not match its SHA-256). Use your own copy instead."},
+       "status The game files could not be downloaded: the file arrived damaged. Use your own copy instead."},
       {"cut", "[" + src("demo.adf", sum, disk.size() + 4) + "]", false, "original: not downloaded: it is 6 bytes, not 10"},
       {"next", "[" + src("gone.adf", sum, disk.size()) + ", " + src("demo.adf", sum, disk.size()) + "]", true, "original: downloaded demo.adf"},
       {"none", "", false, "original: none offered: the catalog lists no source of the game's files", false, true, false},
@@ -1107,7 +1107,7 @@ TEST(setup_screen_needs_other_games_files) {
       EXPECT(run.has("screen needs: RETRY, SEARCH AGAIN, PICK A FOLDER, PICK A FILE, RETRY, SEARCH AGAIN, PICK A FOLDER, PICK A FILE, PLAY, QUIT"));
       EXPECT(run.has("row Need A: missing, not downloaded (NOT NOW)") && installs == 0 && !fs::exists(root / "Need A"));
     } else {
-      EXPECT(run.starts("needs: Need B not installed: the download failed ("));
+      EXPECT(run.starts("needs: Need B not installed: the download failed: the file arrived damaged (it does not match its SHA-256)"));
       EXPECT(run.has("screen needs: RETRY, SEARCH AGAIN, PICK A FOLDER, PICK A FILE, PLAY, QUIT"));
       if (std::string(c.name) == "retry") {
         int failed = 0;

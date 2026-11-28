@@ -31,7 +31,7 @@ struct NeedInstall {
 //   - the place: <need_root>/<folder_name>, claimed with `folder_key` (claim_game_folder), else (unwritable, or a
 //     folder by that name of someone else's) the user folder <family settings root>/<user_folder_name>;
 //   - <place>/install.part made by one mkdir with the kit's mark (this process's id and the time); a marked one whose
-//     process is gone is cleared first; an unmarked one, a live one, or an install/ that holds files: busy;
+//     process is gone, or whose mark is a day old, is cleared first; an unmarked one, a live one, or an install/ that holds files: busy;
 //   - `fill(<place>/install.part/install)`, then renamed to <place>/install (busy if that now holds files), the
 //     .part removed; rebuild-files.sha256, rebuild-source.txt (when `source_sha256` is given) and `user_key` in
 //     rebuild-users.txt written into it.

@@ -979,7 +979,7 @@ void Screen::next_need() {
     });
     if (!got.ok) {
       InstallResult r = got;
-      if (!r.cancelled) r.summary = "the download failed (" + got.summary + ")";
+      if (!r.cancelled) r.summary = "the download failed: " + got.summary;
       return r;
     }
     std::string sha, name;
@@ -998,7 +998,7 @@ void Screen::need_from(size_t row, const std::string& source) {
   auto w = std::make_unique<Work>();
   w->kind = Work::kNeed, w->row = row;
   w->title = "INSTALLING " + upper(n.title) + "'S GAME FILES";
-  w->sub = "From " + source;
+  w->sub = "From " + fs::path(source).make_preferred().string();
   queue_.clear(), queue_total_ = 1;
   start_work(std::move(w), [n, source, all = o_.all_users, user = g_.folder_key](const ProgressFn& f) {
     return install_one(n, all, user, source, "", "", f, 0);
@@ -1061,12 +1061,13 @@ std::string Screen::needs_question() const {
 void Screen::draw_needs() {
   title_.draw(ren_, title_.fit("WHAT " + upper(g_.needed_by.empty() ? g_.title : g_.needed_by) + " NEEDS", 22, kCw), 22, t_.accent, kCx, 104, -1);
   panel(124, 58, upper(g_.title).c_str());
-  body_.draw(ren_, body_.fit("Found: " + result_.install_dir, 14, kCw - 32), 14, t_.good, kCx + 16, 160, -1);
+  body_.draw(ren_, body_.fit("Found: " + fs::path(result_.install_dir).make_preferred().string(), 14, kCw - 32), 14, t_.good, kCx + 16, 160, -1);
   for (size_t i = 0; i < rows_.size(); ++i) {
     const int y = row_y(i);
     const bool ok = !rows_[i].where.empty();
     panel(y, ok ? 58 : 104, upper(g_.needs[i].title).c_str());
-    body_.draw(ren_, body_.fit(ok ? "Found: " + rows_[i].where : "Missing: " + rows_[i].why, 14, kCw - 32), 14, ok ? t_.good : t_.bad,
+    body_.draw(ren_, body_.fit(ok ? "Found: " + fs::path(rows_[i].where).make_preferred().string() : "Missing: " + rows_[i].why, 14, kCw - 32),
+               14, ok ? t_.good : t_.bad,
                kCx + 16, y + 42, -1);
   }
   if (!status_.empty()) body_.draw_wrapped(ren_, status_, 14, status_good_ ? t_.good : t_.bad, kCx, row_y(rows_.size()) + 2, kCw - 160, -1);
@@ -1116,7 +1117,7 @@ void Screen::finish_work() {
     NeedRow& row = rows_[work_row];
     const std::string& title = g_.needs[work_row].title;
     if (r.ok) row.where = r.install_dir, row.why.clear(), say("needs: %s installed at %s", title, r.install_dir);
-    else row.why = r.summary, say("needs: %s not installed: %s", title, r.summary);
+    else row.why = r.summary, say("needs: %s not installed: %s", title, r.summary + (r.detail.empty() ? "" : " (" + r.detail + ")"));
     if (r.cancelled || own) {
       queue_.clear();
       find_needs();
@@ -1136,10 +1137,10 @@ void Screen::finish_work() {
   }
   if (kind == Work::kDownload) {
     if (!r.ok || own) {
-      say("original: not downloaded: %s", own ? std::string("the player's own copy instead") : r.summary);
+      say("original: not downloaded: %s", own ? std::string("the player's own copy instead") : r.detail.empty() ? r.summary : r.detail);
       if (r.ok) downloaded_ = r.install_dir, drop_download();
       if (own) return to_full(pick_own, true);
-      return to_full(r.cancelled ? r.summary : "The game files could not be downloaded (" + r.summary + "). Use your own copy instead.",
+      return to_full(r.cancelled ? r.summary : "The game files could not be downloaded: " + r.summary + ". Use your own copy instead.",
                      r.cancelled);
     }
     downloaded_ = r.install_dir;
@@ -1406,13 +1407,13 @@ void Screen::preview(const std::string& what) {
   if (what.rfind("needs", 0) == 0 && !g_.needs.empty()) {  // needs-ask, needs-get, needs: made-up rows
     needs_on_ = true;
     rows_.assign(g_.needs.size(), NeedRow{});
-    result_.install_dir = (fs::path("C:/Games/BattleTech") / g_.title / "install").make_preferred().string();
+    result_.install_dir = (fs::path("C:/Games/BattleTech") / (g_.needed_by.empty() ? g_.title : g_.needed_by) / "install").make_preferred().string();
     OriginalSource b = o;
     b.size = 323000000;
     for (size_t i = 0; i < rows_.size(); ++i) rows_[i].sources = {i == 0 ? o : b};
     if (what == "needs") {
       rows_[0].where = (fs::path("C:/Games/BattleTech") / g_.needs[0].folder_name / "install").make_preferred().string();
-      for (size_t i = 1; i < rows_.size(); ++i) rows_[i].tried = true, rows_[i].why = "the download failed (it does not match its SHA-256)";
+      for (size_t i = 1; i < rows_.size(); ++i) rows_[i].tried = true, rows_[i].why = "the download failed: the file arrived damaged";
       return to_needs("", true);
     }
     to_small();

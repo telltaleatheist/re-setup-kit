@@ -133,10 +133,13 @@ NeedInstall install_need(const std::string& folder_name, const std::string& fold
   // The claim: one mkdir. A killed try's (its mark, its process gone) is cleared first.
   if (fs::exists(fs::symlink_status(part, ec))) {
     const std::string mark = read_text(part / kNeedPartMark);
-    const size_t at = mark.find("pid=");
+    const size_t at = mark.find("pid="), when = mark.find("\nat=");
     const long pid = at == std::string::npos ? 0 : std::atol(mark.c_str() + at + 4);
+    const long long made = when == std::string::npos ? 0 : std::atoll(mark.c_str() + when + 4);
     if (mark.empty() || fs::is_symlink(fs::symlink_status(part, ec))) return r.busy = true, r.why = part.string() + " is another setup's", r;
-    if (pid_alive(pid)) return r.busy = true, r.why = part.string() + " is being filled by another setup", r;
+    // A killed try's: its process gone, or its mark a day old (the pid since reused by something else).
+    const bool old = made > 0 && static_cast<long long>(std::time(nullptr)) - made > 24 * 60 * 60;
+    if (pid_alive(pid) && !old) return r.busy = true, r.why = part.string() + " is being filled by another setup", r;
     fs::remove_all(part, ec);
   }
   if (!fs::create_directory(part, ec) || ec) return r.busy = true, r.why = part.string() + " could not be claimed", r;

@@ -157,6 +157,18 @@ TEST(needs_one_writer_wins) {
   r = go();
   EXPECT(!r.ok && r.busy && fills == 0 && fs::exists(part));
   fs::remove_all(part);
+  // A day-old mark whose pid is alive (reused since): stale, cleared, and installed.
+  put(part / rekit::kNeedPartMark, "pid=" + std::to_string(
+#if defined(_WIN32)
+                                             static_cast<long>(_getpid())
+#else
+                                             static_cast<long>(getpid())
+#endif
+                                                 ) + "\nat=1000\n");
+  r = go();
+  EXPECT(r.ok && fills == 1 && !fs::exists(part));
+  fs::remove_all(l / "install");
+  fills = 0;
   // A killed try's (its process gone): cleared, and installed.
   put(part / rekit::kNeedPartMark, "pid=2147483000\n");
   put(part / "install" / "half.dat", "killed");

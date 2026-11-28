@@ -54,6 +54,7 @@ struct InstallResult {
   bool ok = false, cancelled = false;
   std::string summary;      // one or two sentences for the player
   std::string install_dir;  // the folder now holding the game's files
+  std::string detail;       // the technical reason, for the log only (a checksum, a byte count, curl's words)
 };
 
 struct SetupOptions;
