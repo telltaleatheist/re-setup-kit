@@ -454,6 +454,185 @@ for a folder install the path that marks the folder as the game's.
   (tests/update_world.h), with `REKIT_MENU_SHOTS=<dir>` saving the prompt
   and the page.
 
+## Where a game lives: the family folder (2026-11-28)
+
+The one reference all six games (MechWarrior 3, Pirate's Moon, the MW1 Remake,
+MW1 Rebuild, Inception, Revenge) and the launcher build from.
+
+**The rule** (decided 2026-11-22 and 2026-11-28). The player picks where a game
+installs, and the pick is followed. The default is where the other games already
+are. Each game has one folder, L, holding its program and the original game's
+files (`L/install`). Saves, settings and mods stay in the game's user folder
+(`SDL_GetPrefPath("BattleTech", "<Game>")`). Every game's folder sits in one
+family folder, with the launcher at its root.
+
+### The family folder and each game's folder
+
+| Platform | Family root (the default) | A game's folder L |
+|---|---|---|
+| Windows, per-user (the default) | `%LOCALAPPDATA%\Programs\BattleTech` | `<root>\MechWarrior 3\` |
+| Windows, all users (an option) | `%ProgramFiles%\BattleTech` | the same under it |
+| Mac | `/Applications/BattleTech`; if that can't be written, `~/Applications/BattleTech` (logged) | `<root>/MechWarrior 3/`, holding the .app |
+| Linux | `~/BattleTech` | `<root>/MechWarrior 3/` |
+
+Game folder names, the same everywhere (the launcher's `game_folder_in` names):
+"MechWarrior 3", "Pirate's Moon", "MechWarrior 1 Remake", "MechWarrior 1
+Rebuild", "Inception Rebuild", "Inception Remake", "Revenge Rebuild". The mw1
+lead confirms their three.
+
+- The program sits directly in L, beside `install/`, for every kind, including
+  a copy the launcher installs. So a copy installed either way is the same copy.
+- L carries the game's mark, `rebuild-game-folder.txt` (`game=<key>`). The
+  Setup writes it from `[Code]`, a game writes it on its first run, and the
+  launcher writes it when it installs a game. No release ships it.
+- A game never loads code from `install/`. In an all-users install, `install/`
+  can be written by every user: it is made with `[Dirs] Name:
+  "{app}\install"; Permissions: users-modify`.
+
+### `rekit::game_location(program, key, name, kind)`
+
+Every game asks this for L and uses `L/install` as its setup's `default_out`.
+Checked in order:
+1. **The folder holding the program carries this game's mark:** that folder is
+   L. On a Mac, the folder holding the .app.
+2. **By kind:**
+   - **A Setup copy:** its folder (`{app}`).
+   - **A zip, tarball or unpacked AppImage:** its own folder. The package's top
+     folder is named for the game.
+   - **A Mac app inside a folder named for the game:** that folder.
+   - **An AppImage, wherever it is:** `<family root>/<Game>`. A moved or
+     replaced AppImage keeps its files.
+   - **A Mac app loose in /Applications:** the move below.
+3. **When L can't be written:** the user folder's `install/`, as before,
+   logged. A game never fails to set up because of where it was put.
+
+### The family record: `battletech-root.txt`
+
+It lives in the family's settings root, the parent of every game's user folder:
+- Windows: `%APPDATA%\BattleTech\battletech-root.txt`
+- Mac: `~/Library/Application Support/BattleTech/battletech-root.txt`
+- Linux: `${XDG_DATA_HOME:-~/.local/share}/BattleTech/battletech-root.txt`
+
+The format is UTF-8 `key=value` lines, read as plain lines (Inno Pascal:
+`LoadStringsFromFile`, then split at the first `=`). Unknown keys are ignored. It
+is written atomically (a temp file, then a rename):
+
+    root=C:\Users\x\AppData\Local\Programs\BattleTech
+    scope=user
+    by=mw3
+    at=2026-11-28
+
+- `root` (required): the family root last used.
+- `scope`: `user` or `all`.
+- `by`: who wrote it: `launcher`, `mw3`, `pm`, `mw1`, ...
+- `at`: an ISO date.
+
+**Read** for every default: the Setups' `DefaultDirName` (`[Code]`), the
+launcher's install question, `game_location`, and the finds of an existing copy
+(the launcher's link and the mark rule look in the recorded root as well as the
+platform default). With no record, the platform default.
+
+**Written** by every install that places a game: a Setup (after install), the
+launcher, and a game's first run in a new place. An install to the default
+writes it too, so the first install pins it. The last explicit pick wins.
+
+**A pick** follows `game_folder_in(pick, key, name)`: the pick itself when it is
+missing, empty or already this game's; else `<pick>/<Game>`. The root recorded
+is the parent of the resulting game folder. Picking `D:\Games` gives
+`D:\Games\MechWarrior 3` and `root=D:\Games`, so the next game defaults to
+`D:\Games\<its name>`. On a Mac, wherever the player drags the folder is
+followed, and the game records its parent on its first run.
+
+**Edge cases:**
+- A recorded root that is gone or can't be written: the platform default,
+  logged, never a failed install. A missing root that can be made again is made.
+- Scope: a per-user install skips an `all` root it can't write. An all-users
+  root never becomes a per-user default for a user who can't write there.
+- Uninstalling the last game leaves the record. That is fine: it falls back as
+  above.
+
+### Updates keep L's files
+
+`UpdateSource::stay` defaults to `{"install", "rebuild-game-folder.txt"}`. A
+folder update moves both into the new copy before the old one goes aside (the
+Updates section). A launcher-installed copy is updated by the launcher through
+`swap_in` with the same list, plus what the launcher keeps there.
+
+**One copy, one updater**, decided by the copy's kind:
+- **A Setup copy** (an Inno uninstaller beside the program) is only ever
+  updated by its Setup. When the launcher finds one, it updates it through the
+  game (`--update`, the kit then runs the Setup), so Add/Remove stays right. The
+  launcher never writes over a Setup copy's files.
+- **A launcher-installed copy** (no uninstaller) is updated by the launcher.
+
+### Existing installs (moved over correctly)
+
+- **An interactive Setup over an older one:** `UsePreviousAppDir=no`.
+  1. It installs into the family folder, with one registration following.
+  2. The old copy's program files are removed from the old folder. Only the
+     files in the old install's own record are removed: its uninstaller, or its
+     file list. The folder goes only if it is then empty, since a player may
+     have put things there.
+  3. Shortcuts are made again, and a pin is moved only on an exact target.
+- **A silent Setup run by an older kit's in-game update:** installs in place.
+  That kit restarts the old path, so a move would leave a "Windows cannot find"
+  box. The `[Code]` `DefaultDir` returns the previous InstallLocation when
+  `WizardSilent` and no `/DIR` was given (`GetPreviousData`, or the registry).
+  - Proof: an old kit runs the new Setup silently. One record, the old path
+    runs the new version, and the next update moves it.
+- **This kit's Setup update** passes `/DIR=<family path>` and restarts from the
+  registered InstallLocation, not the old path. So such a copy moves at its next
+  update.
+- **A Mac app loose in /Applications:** this kit's in-game update moves it into
+  `<root>/<Game>/`, once.
+  1. It makes and marks the folder, refusing one by that name that holds
+     anything and is not marked.
+  2. It swaps the update in.
+  3. It renames the app into the folder (same disk).
+  4. It restarts from there.
+
+  A failure leaves it updated where it was. Whether the Dock's icon follows is
+  checked on a real Dock before the notes say anything.
+- **Zip and tarball copies** stay where they are: their folder is their L.
+- **The original's files in the user folder's `install/`** (every copy so far):
+  read there through the fallback, then moved once into `L/install` on the
+  first start of the new version. On the same disk it is a rename; across disks
+  a copy, a check, then a removal. Only a folder that is the game's (its
+  manifest or mark), and never a re-download.
+
+### A player's own copy is read where it is
+
+A found installed copy is used where it is, at once, on a first start; CHANGE
+stays in the menu. Only a disc, an image or a download is copied, into
+`L/install`.
+
+The launcher contract: `--setup --look <pick>` answers `in_place: true` with
+`where` set to the player's folder for an installed copy. The launcher sets it
+up at once, with no INSTALL step. A disc, image or download answers `ok` with
+`into: <L>/install`.
+
+### Release file names from the signed catalog
+
+Released kits ask for one exact name: the game's built-in `UpdateRecipe::file`,
+with `{tag}` replaced by the whole tag. From this kit on, the game's entry in the
+signed catalog (keyed by `recipe.key`) may give the names, which win over the
+built-in ones:
+
+    "assets": {"windows": "Mech3-v{version}-win64.zip", "windows_setup": "Mech3-Setup-v{version}.exe",
+               "mac": "Mech3-v{version}-mac.dmg", "linux": "Mech3-v{version}-x86_64.AppImage"}
+
+- `{version}` is `X.Y.Z` without the tag's prefix (tag `pm-v1.4.3` gives
+  `1.4.3`); `{tag}` stays the whole tag.
+- The launcher's catalog entries already carry `windows`, `mac` and `linux`;
+  `windows_setup` is new.
+- A later rename then needs only the catalog. Releases also carry copies under
+  every name a released kit still asks for, until the download counts show
+  those copies are no longer fetched.
+
+Names from 2026-11-28: `<Name>-v<version>-<platform>` and
+`<Name>-Setup-v<version>.exe`, with no tag prefix repeated: Mech3, Mech3-PM,
+Mech1-Remake, Mech1, Inception, Revenge, BattleTech-Launcher.
+
 ## Settings (2026-11-28)
 
 The kit's tunable values live in data, not in the code (`rekit/settings.h`, `assets/setup-kit-settings.json`):
