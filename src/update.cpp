@@ -174,8 +174,11 @@ std::string catalog_file_pattern(const std::string& catalog_json, const std::str
   if (!games || games->type != Json::kArray) return {};
   for (const Json& g : games->items) {
     if (g.type != Json::kObject || text_of(g.at("key")) != key) continue;
-    const Json* assets = g.at("assets");
-    const std::string p = assets && assets->type == Json::kObject ? text_of(assets->at(slot)) : std::string();
+    // "files" first (launcher 2.3.0 and this kit on; {version} allowed), then "assets", which released launchers read
+    // and which therefore keeps {tag} names.
+    std::string p;
+    for (const char* list : {"files", "assets"})
+      if (const Json* names = g.at(list); p.empty() && names && names->type == Json::kObject) p = text_of(names->at(slot));
     if (p.empty() || p.size() > 160 || (p.find("{tag}") == std::string::npos && p.find("{version}") == std::string::npos)) return {};
     for (const char c : p)  // a plain file name: never a path, never anything a shell or URL treats specially
       if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '{' || c == '}' || c == '+'))

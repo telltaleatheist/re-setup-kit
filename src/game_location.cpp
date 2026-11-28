@@ -1,5 +1,6 @@
 #include "rekit/game_location.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -31,6 +32,21 @@ GameLocation in(const std::string& folder, const std::string& why) {
   return l;
 }
 
+// A Mac app's folder holds only the app and what stays with a game (install/, the marks, the kit's files): the
+// dmg's <Game> folder wherever it was dragged, never Downloads or the Desktop.
+bool holds_only_the_app(const fs::path& holder, const fs::path& app, const std::vector<std::string>& stay) {
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(holder, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    const std::string n = it->path().filename().string();
+    if (it->path().filename() == app.filename() || n == ".DS_Store" || n == kGameFolderMark || n == kGamesFolderMark ||
+        n == "rebuild-game.txt" || (n.rfind("rekit-", 0) == 0 && it->path().extension() == ".txt") ||
+        std::find(stay.begin(), stay.end(), n) != stay.end())
+      continue;
+    return false;
+  }
+  return !ec;
+}
+
 GameLocation fallback(const std::string& why) {
   GameLocation l;
   l.why = why + ": the user folder is used";
@@ -41,7 +57,7 @@ GameLocation fallback(const std::string& why) {
 
 bool is_applications_folder(const std::string& dir) {
   std::error_code ec;
-  const char* stand_in = std::getenv("REKIT_APPLICATIONS");
+  const char* stand_in = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_APPLICATIONS") : nullptr;  // checks only
   const char* home = std::getenv("HOME");
   const fs::path d = fs::path(dir).lexically_normal();
   for (const fs::path& a : {fs::path(stand_in && *stand_in ? stand_in : "/Applications"),
@@ -55,7 +71,13 @@ bool is_applications_folder(const std::string& dir) {
 GameLocation game_location(const std::string& program, const std::string& key, const std::string& name, InstallKind kind,
                            bool all_users, const std::vector<std::string>& stay) {
   if (kind == InstallKind::kUnknown || kind == InstallKind::kDevelopment) return fallback("not an installed copy");
-  const fs::path p(program);
+  fs::path p(program);
+  if (kind == InstallKind::kMacApp)  // the .app, from any path inside it (Contents/MacOS/<program> too)
+    for (fs::path up = p; up.has_parent_path() && up != up.parent_path(); up = up.parent_path())
+      if (up.extension() == ".app") {
+        p = up;
+        break;
+      }
   const fs::path holder = kind == InstallKind::kMacApp || kind == InstallKind::kAppImage ? p.parent_path() : p;
   if (holder.empty()) return fallback("the program's place is unknown");
   if (marked_for(holder, key)) return in(holder.string(), "the folder carries this game's mark");
@@ -65,7 +87,7 @@ GameLocation game_location(const std::string& program, const std::string& key, c
     case InstallKind::kWindowsSetupMachine:
       return in(holder.string(), "the Setup's folder");
     case InstallKind::kFolder: {
-      if (holder.filename() == name) return in(holder.string(), "the package's folder");
+      // Never by its name alone: the original game's own folder is often called exactly that.
       bool no_manifest = false, unseen = false;
       const std::vector<std::string> other = foreign_files(holder.string(), stay, 1, &no_manifest, &unseen);
       if (!no_manifest && !unseen && other.empty()) return in(holder.string(), "the package's folder (only its own files)");
@@ -84,7 +106,8 @@ GameLocation game_location(const std::string& program, const std::string& key, c
         l.move_mac_app = !l.folder.empty();
         return l;
       }
-      return in(holder.string(), holder.filename() == name ? "the game's folder" : "the folder the player put the app in");
+      if (p.extension() == ".app" && holds_only_the_app(holder, p, stay)) return in(holder.string(), "the app's own folder");
+      return fallback("the app's folder (" + holder.string() + ") holds other files");
     }
     default:
       return fallback("not an installed copy");

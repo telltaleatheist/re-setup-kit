@@ -67,7 +67,8 @@ bool release_tag(const std::string& prefix, const std::string& tag);
 // `pattern` with each "{tag}" as `tag` and each "{version}" as its X.Y.Z ("pm-v1.4.3" gives "1.4.3").
 std::string release_file_name(const std::string& pattern, const std::string& tag);
 // The signed catalog's name for this kind of copy of game `key` (DESIGN.md, Release file names from the catalog): its
-// entry's "assets" {"windows", "windows_setup", "mac", "linux"} (a Windows folder copy takes "windows", a Linux one
+// entry's "files" {"windows", "windows_setup", "mac", "linux"}, else its "assets" (the {tag} names released launchers
+// read) (a Windows folder copy takes "windows", a Linux one
 // "linux", as the AppImage's), which wins over the game's built-in name. "" when none, or not a plain file name
 // holding {tag} or {version}. The catalog is checked as signed before.
 std::string catalog_file_pattern(const std::string& catalog_json, const std::string& key, InstallKind kind);

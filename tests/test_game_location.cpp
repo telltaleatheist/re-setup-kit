@@ -58,6 +58,7 @@ void own_home(ProcessEnv& env, const fs::path& home) {
   env.set("LOCALAPPDATA", (home / "Local").string());
   env.set("ProgramFiles", (home / "Program Files").string());
   env.set("REKIT_APPLICATIONS", (home / "Applications-shared").string());
+  env.set("RE_KIT_TEST", "1");  // the stand-in counts only in checks
   fs::create_directories(home / "Applications-shared");
 }
 
@@ -144,10 +145,15 @@ TEST(game_location_by_kind) {
   rekit::GameLocation l = rekit::game_location(marked.string(), "pm", "Pirate's Moon", K::kFolder);
   EXPECT(l.folder == marked.string() && !l.move_mac_app);
   EXPECT(rekit::game_location((home / "Setup").string(), "pm", "Pirate's Moon", K::kWindowsSetupUser).folder == (home / "Setup").string());
-  // A zip's folder: named for the game, or holding only its package's files; flat among others: the user folder.
+  // A zip's folder: only when it holds only its package's files, never by its name (the original's own folder is
+  // often named exactly that); flat among others: the user folder.
   const fs::path named = home / "Pirate's Moon";
-  put(named / "mw3pm", "p");
-  EXPECT(rekit::game_location(named.string(), "pm", "Pirate's Moon", K::kFolder).folder == named.string());
+  put(named / "mw3pm", "p"), put(named / "PIRATE.EXE", "the original's");
+  l = rekit::game_location(named.string(), "pm", "Pirate's Moon", K::kFolder);
+  EXPECT(l.folder.empty() && l.why.find("record") == std::string::npos);
+  EXPECT(rekit::write_manifest(named.string(), {}, nullptr, &error));  // the original's files are in no record of ours
+  put(named / "PIRATE2.EXE", "the original's");
+  EXPECT(rekit::game_location(named.string(), "pm", "Pirate's Moon", K::kFolder).folder.empty());
   const fs::path pkg = home / "mw3pm-v1.4.3-win64";
   put(pkg / "mw3pm", "p"), put(pkg / "lib" / "a.dll", "a");
   EXPECT(rekit::write_manifest(pkg.string(), {}, nullptr, &error));
@@ -162,10 +168,26 @@ TEST(game_location_by_kind) {
   // A Mac app loose in Applications: moved into <root>/<name>; anywhere else, where it is.
   l = rekit::game_location((home / "Applications-shared" / "MechWarrior 3.app").string(), "mw3", "MechWarrior 3", K::kMacApp);
   EXPECT(l.move_mac_app && l.folder == (fs::path(root) / "MechWarrior 3").string());
-  l = rekit::game_location((home / "Games" / "MechWarrior 3.app").string(), "mw3", "MechWarrior 3", K::kMacApp);
-  EXPECT(!l.move_mac_app && l.folder == (home / "Games").string());
+  // Anywhere else: its folder when that holds only the app and what stays (the dmg's folder); given from inside the
+  // app too. Loose among a player's files (Downloads): the user folder, by name or not.
+  const fs::path own = home / "Games" / "MechWarrior 3";
+  put(own / "MechWarrior 3.app" / "Contents" / "MacOS" / "mw3", "m"), put(own / "install" / "a.zbd", "a"), put(own / ".DS_Store", "");
+  l = rekit::game_location((own / "MechWarrior 3.app" / "Contents" / "MacOS" / "mw3").string(), "mw3", "MechWarrior 3", K::kMacApp);
+  EXPECT(!l.move_mac_app && l.folder == own.string());
+  const fs::path downloads = home / "Downloads";
+  put(downloads / "MechWarrior 3.app" / "Contents" / "MacOS" / "mw3", "m"), put(downloads / "taxes.pdf", "the player's");
+  l = rekit::game_location((downloads / "MechWarrior 3.app").string(), "mw3", "MechWarrior 3", K::kMacApp);
+  EXPECT(!l.move_mac_app && l.folder.empty() && l.why.find("holds other files") != std::string::npos);
+  put(own / "notes.txt", "the player's");  // the same-name folder with a stranger's file: the user folder too
+  EXPECT(rekit::game_location((own / "MechWarrior 3.app").string(), "mw3", "MechWarrior 3", K::kMacApp).folder.empty());
   // A build in its tree: the user folder.
   EXPECT(rekit::game_location(home.string(), "mw3", "MechWarrior 3", K::kDevelopment).folder.empty());
+  // The Applications stand-in only in checks: without RE_KIT_TEST no variable redirects where an app moves.
+  EXPECT(rekit::is_applications_folder((home / "Applications-shared").string()));
+  env.set("RE_KIT_TEST", "");
+  ProcessEnv::raw("RE_KIT_TEST", nullptr);
+  EXPECT(!rekit::is_applications_folder((home / "Applications-shared").string()));
+  ProcessEnv::raw("RE_KIT_TEST", "1");
 }
 
 TEST(game_location_moves_a_loose_mac_app) {
@@ -198,6 +220,8 @@ TEST(release_names_from_the_catalog) {
       "{\"games\": [{\"key\": \"pm\", \"assets\": {\"windows\": \"Mech3-PM-v{version}-win64.zip\", "
       "\"windows_setup\": \"Mech3-PM-Setup-v{version}.exe\", \"mac\": \"Mech3-PM-v{version}-mac.dmg\", "
       "\"linux\": \"Mech3-PM-v{version}-x86_64.AppImage\"}}, "
+      "{\"key\": \"both\", \"files\": {\"mac\": \"Mech1-v{version}-mac.dmg\"}, \"assets\": {\"mac\": \"MW1-Rebuild-{tag}-mac.dmg\", "
+      "\"linux\": \"MW1-Rebuild-{tag}-x86_64.AppImage\"}}, "
       "{\"key\": \"bad\", \"assets\": {\"mac\": \"../x-{tag}.dmg\", \"linux\": \"plain.AppImage\", \"windows\": \"a b-{tag}.zip\"}}]}";
   EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kWindowsSetupUser) == "Mech3-PM-Setup-v{version}.exe");
   EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kMacApp) == "Mech3-PM-v{version}-mac.dmg");
@@ -207,6 +231,8 @@ TEST(release_names_from_the_catalog) {
 #else
   EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kFolder) == "Mech3-PM-v{version}-x86_64.AppImage");
 #endif
+  EXPECT(rekit::catalog_file_pattern(cat, "both", K::kMacApp) == "Mech1-v{version}-mac.dmg");  // "files" first
+  EXPECT(rekit::catalog_file_pattern(cat, "both", K::kAppImage) == "MW1-Rebuild-{tag}-x86_64.AppImage");  // then "assets"
   EXPECT(rekit::catalog_file_pattern(cat, "bad", K::kMacApp).empty());     // a path
   EXPECT(rekit::catalog_file_pattern(cat, "bad", K::kAppImage).empty());   // no {tag} or {version}
   EXPECT(rekit::catalog_file_pattern(cat, "mw3", K::kMacApp).empty());     // no entry: the built-in name

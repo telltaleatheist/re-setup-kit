@@ -144,7 +144,9 @@ std::string default_family_root(bool all_users) {
   return local.empty() ? std::string() : (fs::path(local) / "Programs" / kFamilyOrg).string();
 #elif defined(__APPLE__)
   (void)all_users;
-  const std::string apps = env("REKIT_APPLICATIONS").empty() ? std::string("/Applications") : env("REKIT_APPLICATIONS");
+  // REKIT_APPLICATIONS stands in for /Applications in checks only (RE_KIT_TEST set): no stray variable moves an app.
+  const std::string stand_in = env("RE_KIT_TEST").empty() ? std::string() : env("REKIT_APPLICATIONS");
+  const std::string apps = stand_in.empty() ? std::string("/Applications") : stand_in;
   const fs::path shared = fs::path(apps) / kFamilyOrg;
   if (can_write_or_make(shared.string())) return shared.string();
   const std::string home = env("HOME");

@@ -514,16 +514,20 @@ Checked in order:
 2. **By kind:**
    - **A Setup copy:** its folder (`{app}`).
    - **A zip, tarball or unpacked AppImage:** its own folder, only when that
-     folder is marked, is named for the game, or holds nothing but the package's
-     own files (those its `rebuild-files.sha256` names) plus `install/`.
-     Otherwise (unpacked flat onto the Desktop) it goes to step 3, logged. The
-     package's top folder is named for the game.
-   - **A Mac app inside a folder named for the game:** that folder.
+     folder is marked (step 1) or holds nothing but the package's own files
+     (those its `rebuild-files.sha256` names) plus the `stay` entries and the
+     kit's files. Never by its name alone: the original game's own folder is
+     often called exactly "MechWarrior 3". Otherwise (unpacked flat onto the
+     Desktop, or dropped into the original's folder) it goes to step 3, logged.
    - **An AppImage, wherever it is:** `<family root>/<Game>`. A moved or
      replaced AppImage keeps its files.
    - **A Mac app, or its game folder, directly in /Applications or
-     ~/Applications:** the first-run move below. Anywhere else is the player's
-     pick and stays: the folder holding the app.
+     ~/Applications:** the first-run move below.
+   - **Any other Mac app:** the folder holding it, only when marked (step 1)
+     or holding nothing but the app plus the `stay` entries and the kit's
+     files: the dmg's `<Game>` folder wherever the player put it. An app
+     dragged loose into Downloads or the Desktop goes to step 3. Either way
+     the app is never moved: it is the player's pick.
 3. **When L can't be written:** the user folder's `install/`, as before,
    logged. A game never fails to set up because of where it was put.
 
@@ -722,15 +726,18 @@ up at once, with no INSTALL step. A disc, image or download answers `ok` with
 Released kits ask for one exact name: the game's built-in `UpdateRecipe::file`,
 with `{tag}` replaced by the whole tag. From this kit on, the game's entry in the
 signed catalog (keyed by `recipe.key`) may give the names, which win over the
-built-in ones:
+built-in ones, in a key of their own:
 
-    "assets": {"windows": "Mech3-v{version}-win64.zip", "windows_setup": "Mech3-Setup-v{version}.exe",
-               "mac": "Mech3-v{version}-mac.dmg", "linux": "Mech3-v{version}-x86_64.AppImage"}
+    "files": {"windows": "Mech3-v{version}-win64.zip", "windows_setup": "Mech3-Setup-v{version}.exe",
+              "mac": "Mech3-v{version}-mac.dmg", "linux": "Mech3-v{version}-x86_64.AppImage"}
+
+- The order: `files`, then `assets`, then the built-in name. `assets` stays as
+  it is: launchers up to 2.2.0 read it, require `{tag}` in each name, and drop
+  an entry that breaks that, so `{version}` names never go there.
 
 - `{version}` is `X.Y.Z` without the tag's prefix (tag `pm-v1.4.3` gives
   `1.4.3`); `{tag}` stays the whole tag.
-- The launcher's catalog entries already carry `windows`, `mac` and `linux`;
-  `windows_setup` is new.
+- The launcher reads `files` too from 2.3.0, with `assets` as its fallback.
 - A later rename then needs only the catalog. Releases also carry copies under
   every name a released kit still asks for, until the download counts show
   those copies are no longer fetched.
