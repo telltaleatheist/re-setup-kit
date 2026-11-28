@@ -307,6 +307,76 @@ source.
   left in `L`); a player's copy is read in place, not copied; an
   interrupted copy leaves only the `.part`, which the next try clears.
 
+### Other games a game needs (2026-11-28)
+
+The MW1 Remake plays on MechWarrior 3's and Pirate's Moon's original files as
+well as its own (the 1989 game's). Started on its own, it gets everything
+itself, and the setup window appears only when something fails or the
+player declines. Under a launcher nothing here runs: the launcher gives the
+other games with `--with` and installs what is missing through its own needs
+flow.
+
+- **`Game::needs`**, one entry for each other game, in order. Each gives:
+  - `key`: its catalog entry ("mw3");
+  - `title`: "MechWarrior 3";
+  - `folder_name` and `folder_key`: its game folder's name and mark
+    ("MechWarrior 3", "mw3"), as that game's own setup makes them;
+  - `user_folder_name`: its user folder in the family settings root;
+  - `find()`: where its files are now, or "". The game looks wherever that
+    game's files may be: the saved and given paths, the family root's marked
+    game folders' `install/`, the user folders' `install/`;
+  - `accept(pick, &why)`: whether a picked folder is a copy it reads;
+  - `install(found, out, progress)`: that game's own installer, for a disc,
+    image or download (the game's code for that game, as its served
+    `--install` runs it);
+  - `version`: the version of that game's code the game carries, for the
+    catalog's compact sources.
+- **Found copies are read in place.** A copy `find()` or a pick names is used
+  where it is and never copied. MechWarrior 3's and Pirate's Moon's files
+  (625 MB and 323 MB) are not worth duplicating, so the shared-originals copy
+  above is only for small sources, such as the 1989 zip.
+- **Missing ones are downloaded, after one question.** After the game's own
+  files (the fresh setup above, unchanged), the small window asks once for
+  everything missing that the catalog offers: "MechWarrior 1 Remake also
+  needs MechWarrior 3's and Pirate's Moon's game files. Download them?" with
+  the total size, DOWNLOAD and NOT NOW. The launcher asks the same question.
+  - Each need's first source that comes whole and matches is installed.
+    Sources are fetched one after another, with the same checks, temp folder
+    and progress as the game's own ("GETTING MECHWARRIOR 3'S GAME FILES",
+    1 of 2), and each file is deleted once installed.
+- **Where they go.** Into that game's own place, so the rebuilt game,
+  installed later, reads them in place: `<family root>/<folder_name>/install`,
+  with the folder claimed with that game's mark (`claim_game_folder`). This
+  is the same `L/install` its own setup and the launcher use.
+  - When the family root can't be written, or a folder by that name holds
+    someone else's files, they go into that game's user folder's `install/`
+    (`<family settings root>/<user_folder_name>/install`), where its setup
+    looked before the family folder.
+  - Each install writes `rebuild-files.sha256` and `rebuild-source.txt`. The
+    game itself never writes into another game's folder in any other way.
+- **The window, only after a failure or NOT NOW.** It opens on a section
+  WHAT <GAME> NEEDS with one row each: the game's own files first, then each
+  need.
+  - A row shows FOUND and where, or MISSING and why (not downloaded, a
+    checksum mismatch, offline, declined).
+  - Its buttons: RETRY first after a failed or declined download (DOWNLOAD
+    when none was tried), then SEARCH AGAIN, PICK A FOLDER and PICK A FILE (a
+    disc, image or download, installed into its place as above). GET IT
+    FROM THE LAUNCHER is an extra choice when a launcher is beside the game.
+  - The own row's actions are the GAME FILES section's, as before.
+  - PLAY is enabled only when every row is found, and the status line names
+    what is still missing.
+- **`SetupResult::needs`**: each need's folder, in order (the game saves them
+  as it saves `--with`'s). A game without needs sees nothing new.
+- **Checks:**
+  - everything found shows no window;
+  - a missing need is asked once and installed into the family folder, marked;
+  - the root unwritable falls back to the user folder;
+  - NOT NOW, a download failure and a mismatch each open the rows with RETRY first;
+  - a pick is read in place, or installed when it is a disc or download;
+  - PLAY stays off until every row is found;
+  - a found copy is never copied.
+
 ## Signed data (2026-11-26)
 
 `rekit/sign.h` checks Ed25519 signatures (RFC 8032) with Monocypher 4.0.2
