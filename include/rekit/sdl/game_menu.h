@@ -142,4 +142,9 @@ class GameMenu {
 // closing. False when it could not be started, or this program's path is unknown (a Mac app run translocated).
 bool relaunch_for_setup(const std::vector<std::string>& args);
 
+// The folder that setup works in: the program's own (`self`'s folder: an AppImage's, a Mac app's MacOS), "" when
+// `self` names none. Never the game's folder: a game that works in its game folder (Revenge chdirs there) would hand
+// it down, and Windows can't swap the folder a process works in, so the setup's install into the files in use failed.
+std::string setup_working_folder(const std::string& self);
+
 }  // namespace rekit::sdl

@@ -976,3 +976,22 @@ TEST(game_menu_shows_the_cursor_the_game_hid) {
   EXPECT(!before && open && !after && shown_open && shown_after);
   EXPECT(std::find(host.log.begin(), host.log.end(), "menu: the mouse let go (absolute, cursor hidden before)") != host.log.end());
 }
+
+// CHANGE's setup works in the program's folder, never the game's (Revenge's setup couldn't swap in the files in use on
+// Windows while it worked in them, 2026-11-28).
+TEST(game_menu_setup_works_in_the_programs_folder) {
+  using rekit::sdl::setup_working_folder;
+  EXPECT(setup_working_folder("/home/p/Games/CHR-Rebuild-linux-x86_64/chr") == "/home/p/Games/CHR-Rebuild-linux-x86_64");
+  EXPECT(setup_working_folder("/home/p/Applications/CHR-Rebuild-x86_64.AppImage") == "/home/p/Applications");
+  EXPECT(setup_working_folder("/Applications/Revenge Rebuild.app/Contents/MacOS/chr") ==
+         "/Applications/Revenge Rebuild.app/Contents/MacOS");
+  EXPECT(setup_working_folder("/chr") == "/");
+  EXPECT(setup_working_folder("chr").empty());
+  EXPECT(setup_working_folder("").empty());
+#if defined(_WIN32)
+  EXPECT(setup_working_folder("C:\\Users\\p\\AppData\\Local\\Programs\\Revenge Rebuild\\chr.exe") ==
+         "C:\\Users\\p\\AppData\\Local\\Programs\\Revenge Rebuild");
+  EXPECT(setup_working_folder("E:/x/chr.exe") == "E:/x");
+  EXPECT(setup_working_folder("D:\\chr.exe") == "D:\\");
+#endif
+}

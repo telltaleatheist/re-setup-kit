@@ -1559,13 +1559,36 @@ std::string GameMenu::keys_words() {
 #endif
 }
 
+std::string setup_working_folder(const std::string& self) {
+#if defined(_WIN32)
+  const size_t at = self.find_last_of("/\\");
+  const bool drive_top = at == 2 && self[1] == ':';  // C:\chr.exe: C:\ (C: is that drive's current folder)
+#else
+  const size_t at = self.find_last_of('/');
+  const bool drive_top = false;
+#endif
+  if (at == std::string::npos) return {};
+  if (at == 0 || drive_top) return self.substr(0, at + 1);
+  return self.substr(0, at);
+}
+
 bool relaunch_for_setup(const std::vector<std::string>& args) {
   const std::string self = self_path();  // $APPIMAGE when this runs from it; "" when translocated (a Mac app run from Downloads)
   if (self.empty()) return false;
   std::vector<const char*> argv{self.c_str()};
   for (const std::string& a : args) argv.push_back(a.c_str());
   argv.push_back(nullptr);
-  SDL_Process* p = SDL_CreateProcess(argv.data(), false);
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+  // In the program's folder, not the one this game works in (setup_working_folder). SDL 3.2 has no such property (mw1r
+  // builds on 3.2.0): there the setup works where the game does, which is harmless for a game that never changes
+  // its working folder, as mw1r doesn't.
+#if defined(SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING)
+  const std::string in = setup_working_folder(self);
+  if (!in.empty()) SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, in.c_str());
+#endif
+  SDL_Process* p = SDL_CreateProcessWithProperties(props);
+  SDL_DestroyProperties(props);
   if (!p) return false;
   SDL_DestroyProcess(p);  // not waited for: it outlives this program
   return true;
