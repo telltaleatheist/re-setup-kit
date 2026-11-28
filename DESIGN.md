@@ -602,7 +602,8 @@ moves into the family folder. The old defaults:
 | Pirate's Moon | `{autopf}\Pirate's Moon Rebuild` |
 | MechWarrior 1 Remake | `{autopf}\MechWarrior 1 Remake` |
 | MW1 Rebuild, Inception, Revenge | `{autopf}\MechWarrior 1 Rebuild`, `{autopf}\Inception Rebuild`, `{autopf}\Revenge Rebuild` (all users by default; per-user under `%LOCALAPPDATA%\Programs`) |
-| A game the launcher installed (every game) | `%LOCALAPPDATA%\BattleTech\games\<key>`; the launcher moves these itself |
+| A game the launcher installed (all six) | `%LOCALAPPDATA%\BattleTech\games\<key>` (mw3, pm, mw1, mw1r, chi, chr); the launcher moves these itself |
+| The original's files so far (every game) | the user folder's `install/`: `%APPDATA%\BattleTech\<Game>\install`, Mac `~/Library/Application Support/BattleTech/<Game>/install`, Linux `~/.local/share/BattleTech/<Game>/install` (the one-time move below) |
 | Mac, every game | an app loose in /Applications |
 
 - **The scope stays the previous install's.** Every Setup published
