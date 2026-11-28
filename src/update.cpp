@@ -149,7 +149,41 @@ bool release_tag(const std::string& prefix, const std::string& tag) {
 std::string release_file_name(const std::string& pattern, const std::string& tag) {
   std::string s = pattern;
   for (size_t at; (at = s.find("{tag}")) != std::string::npos;) s.replace(at, 5, tag);
+  const std::string version = version_number(tag);
+  for (size_t at; (at = s.find("{version}")) != std::string::npos;) s.replace(at, 9, version);
   return s;
+}
+
+std::string catalog_file_pattern(const std::string& catalog_json, const std::string& key, InstallKind kind) {
+  const char* slot = nullptr;
+  switch (kind) {
+    case InstallKind::kWindowsSetupUser:
+    case InstallKind::kWindowsSetupMachine: slot = "windows_setup"; break;
+#if defined(_WIN32)
+    case InstallKind::kFolder: slot = "windows"; break;
+#else
+    case InstallKind::kFolder: slot = "linux"; break;
+#endif
+    case InstallKind::kAppImage: slot = "linux"; break;
+    case InstallKind::kMacApp: slot = "mac"; break;
+    default: return {};
+  }
+  Json root;
+  if (key.empty() || !detail::parse_json(catalog_json, &root) || root.type != Json::kObject) return {};
+  const Json* games = root.at("games");
+  if (!games || games->type != Json::kArray) return {};
+  for (const Json& g : games->items) {
+    if (g.type != Json::kObject || text_of(g.at("key")) != key) continue;
+    const Json* assets = g.at("assets");
+    const std::string p = assets && assets->type == Json::kObject ? text_of(assets->at(slot)) : std::string();
+    if (p.empty() || p.size() > 160 || (p.find("{tag}") == std::string::npos && p.find("{version}") == std::string::npos)) return {};
+    for (const char c : p)  // a plain file name: never a path, never anything a shell or URL treats specially
+      if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '{' || c == '}' || c == '+'))
+        return {};
+    if (p.find("..") != std::string::npos) return {};
+    return p;
+  }
+  return {};
 }
 
 UpdateCheck judge_update(const UpdateRecipe& recipe, const std::vector<HomeAnswer>& answers) {
@@ -308,7 +342,8 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
     const std::string name = rel.filename().string();
     if (name == ".DS_Store" || path == kFilesManifest) continue;
     if (!rel.has_parent_path() &&
-        ((name.rfind("rekit-", 0) == 0 && rel.extension() == ".txt") || name == kGameFolderMark || name == kInstalledMark))
+        ((name.rfind("rekit-", 0) == 0 && rel.extension() == ".txt") || name == kGameFolderMark || name == kGamesFolderMark ||
+         name == kInstalledMark))
       continue;
     if (!std::binary_search(named.begin(), named.end(), path)) out.push_back(path);
   }
@@ -517,10 +552,11 @@ std::string finish(const std::string& restart) {
 }
 }  // namespace
 
-std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart) {
-  if (!script_safe(setup) || !script_safe(restart)) return {};
+std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart,
+                                 const std::string& dir) {
+  if (!script_safe(setup) || !script_safe(restart) || !script_safe(dir)) return {};
   return wait_for(pid) + "start \"\" /wait \"" + setup + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART " +
-         (all_users ? "/ALLUSERS" : "/CURRENTUSER") + "\r\ndel \"" + setup + "\" >nul 2>nul\r\n" + finish(restart);
+         (all_users ? "/ALLUSERS" : "/CURRENTUSER") + (dir.empty() ? std::string() : " \"/DIR=" + dir + "\"") + "\r\ndel \"" + setup + "\" >nul 2>nul\r\n" + finish(restart);
 }
 
 std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart,

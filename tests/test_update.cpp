@@ -297,7 +297,7 @@ TEST(update_foreign_files) {
   EXPECT(rekit::write_manifest(g.string(), {}, nullptr, &error));
   EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty() && !none);
   put(g / "install" / "deep" / "a.zbd", "a"), put(g / "rekit-update-failed.txt", "r"), put(g / "rebuild-game-folder.txt", "m");
-  put(g / "rebuild-game.txt", "l"), put(g / "lib" / ".DS_Store", "d");
+  put(g / "rebuild-game.txt", "l"), put(g / "rebuild-games.txt", "g"), put(g / "lib" / ".DS_Store", "d");
   EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty());
 #if !defined(_WIN32)
   std::error_code ec;

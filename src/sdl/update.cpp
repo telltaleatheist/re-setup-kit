@@ -1,6 +1,7 @@
 #include "rekit/sdl/update.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <SDL3/SDL.h>
 
 #include <atomic>
@@ -12,6 +13,8 @@
 #include <thread>
 
 #include "rekit/backup.h"
+#include "rekit/family_root.h"
+#include "rekit/game_location.h"
 #include "rekit/hash.h"
 #include "rekit/original.h"
 #include "rekit/program_record.h"
@@ -162,7 +165,9 @@ UpdateCheck check_update(const UpdateSource& src, std::string* counts, const std
     answers.push_back(std::move(a));
     if (cancelled) break;
   }
-  return judge_update(src.recipe, answers);
+  UpdateRecipe recipe = src.recipe;  // the signed catalog's name for this kind of copy wins over the built-in one
+  if (const std::string p = catalog_file_pattern(text, recipe.key, recipe.kind); !p.empty()) recipe.file = p;
+  return judge_update(recipe, answers);
 }
 
 bool download_update(const UpdateSource& src, const UpdateCheck& check, const std::string& dir, const ProgressFn& progress,
@@ -268,6 +273,56 @@ std::string update_blocked(const UpdateSource& src, InstallKind kind) {
   return {};
 }
 
+std::string setup_move_dir(const UpdateSource& src, const std::string& program_dir, bool all_users) {
+  if (src.game_name.empty() || src.old_defaults.empty()) return {};
+  std::error_code ec;
+  const fs::path here = fs::path(program_dir).lexically_normal();
+  std::vector<fs::path> bases;
+  for (const char* v : {"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"})  // the process's, as family_root reads
+    if (const char* b = std::getenv(v); b && *b) bases.push_back(b);
+  if (const char* l = std::getenv("LOCALAPPDATA"); l && *l) bases.push_back(fs::path(l) / "Programs");
+  for (const fs::path& b : bases)
+    for (const std::string& n : src.old_defaults) {
+      const fs::path old = (b / n).lexically_normal();
+      const bool same = fs::exists(old, ec) && fs::exists(here, ec) ? fs::equivalent(old, here, ec) : old == here;
+      if (!same) continue;
+      std::string why;
+      const std::string root = family_root(all_users, &why);
+      if (!why.empty()) std::printf("rekit: update: %s\n", why.c_str());
+      return root.empty() ? std::string() : (fs::path(root) / src.game_name).string();
+    }
+  return {};
+}
+
+bool move_loose_mac_app_at_start(const std::string& key, const std::string& name, const std::function<void(const std::string&)>& log) {
+#if defined(__APPLE__)
+  const std::string self = self_path();
+  if (self.empty()) return false;  // translocated: run from the disk image or a quarantined place
+  const fs::path app = app_of(self);
+  if (app.empty()) return false;
+  const GameLocation l = game_location(app.string(), key, name, InstallKind::kMacApp);
+  if (!l.move_mac_app) return false;
+  if (!writable(app.parent_path())) {
+    log("not moved into " + l.folder + ": " + app.parent_path().string() + " can't be changed by this user");
+    return false;
+  }
+  std::string moved, error;
+  if (!move_mac_app_into(app.string(), l.folder, key, &moved, &error)) {
+    log("not moved into " + l.folder + ": " + error);
+    return false;
+  }
+  log(app.string() + " moved into " + l.folder);
+  if (!start_detached({"/usr/bin/open", "-n", moved})) {
+    log("could not start it again from " + moved);
+    return false;  // it runs on from memory; the next start is from the new place
+  }
+  return true;
+#else
+  (void)key, (void)name, (void)log;
+  return false;
+#endif
+}
+
 UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const std::string& user_folder, const std::string& file,
                              bool github, const std::string& to, const std::string& counts) {
   UpdateInstall r;
@@ -317,8 +372,12 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
           }
         script = windows_folder_script(u8(fresh), u8(target), own_pid(), src.no_restart ? "" : u8(fs::path(self)), src.stay);
       } else {
-        script = windows_setup_script(u8(fs::path(file)), kind == InstallKind::kWindowsSetupMachine, own_pid(),
-                                      src.no_restart ? "" : u8(fs::path(self)));
+        // An old-default copy moves into the family folder (the Setup's /DIR) and restarts from there.
+        const bool all = kind == InstallKind::kWindowsSetupMachine;
+        const std::string move = setup_move_dir(src, fs::path(self).parent_path().string(), all);
+        const fs::path again = move.empty() ? fs::path(self) : fs::path(move) / fs::path(self).filename();
+        if (!move.empty()) std::printf("rekit: update: %s moves into %s\n", fs::path(self).parent_path().string().c_str(), move.c_str());
+        script = windows_setup_script(u8(fs::path(file)), all, own_pid(), src.no_restart ? "" : u8(again), move.empty() ? "" : u8(fs::path(move)));
       }
       if (script.empty()) return r.words = "This copy's path has a character the updater can't carry (% or \").", r;
       const fs::path cmd_file = fs::path(dir) / "rekit-update.cmd";

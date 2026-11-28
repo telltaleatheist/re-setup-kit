@@ -28,7 +28,9 @@ struct UpdateRecipe {
   std::string repo;        // its releases list's {repo} ("mech3-re")
   std::string tag_prefix;  // its tags are this and X.Y.Z ("v", "pm-v", "mw1r-v")
   std::string tag;         // this program's tag ("v1.7.0"; a build between releases, "v1.7.0-3-gabc", counts as v1.7.0)
-  std::string file;        // the release's file this install updates from, "{tag}" for the tag ("MW3-alone-{tag}-mac.dmg")
+  std::string file;        // the release's file this install updates from, "{tag}" for the tag, "{version}" for its X.Y.Z
+                           // ("Mech3-{tag}-mac.dmg", "Mech3-PM-v{version}-win64.zip")
+  InstallKind kind = InstallKind::kUnknown;  // this copy's kind: picks the signed catalog's name for it (catalog_file_pattern)
 };
 
 // A catalog's update fields: "homes" ([{"key", "releases", "order"}], "releases" an https address with {repo} and
@@ -62,8 +64,13 @@ struct Release {
 bool parse_releases(const std::string& json, std::vector<Release>* out, std::string* why);
 // `prefix` then X.Y.Z and nothing after ("pm-v1.2.3"; not "pm-v1.2.3-rc1" or "v1.2.3" for "pm-v").
 bool release_tag(const std::string& prefix, const std::string& tag);
-// `pattern` with each "{tag}" as `tag`.
+// `pattern` with each "{tag}" as `tag` and each "{version}" as its X.Y.Z ("pm-v1.4.3" gives "1.4.3").
 std::string release_file_name(const std::string& pattern, const std::string& tag);
+// The signed catalog's name for this kind of copy of game `key` (DESIGN.md, Release file names from the catalog): its
+// entry's "assets" {"windows", "windows_setup", "mac", "linux"} (a Windows folder copy takes "windows", a Linux one
+// "linux", as the AppImage's), which wins over the game's built-in name. "" when none, or not a plain file name
+// holding {tag} or {version}. The catalog is checked as signed before.
+std::string catalog_file_pattern(const std::string& catalog_json, const std::string& key, InstallKind kind);
 
 // One home's answer: its list's JSON, or why there is none.
 struct HomeAnswer {
@@ -121,7 +128,7 @@ std::vector<std::string> clear_stale_old(const std::string& target, const std::s
 // it checked nothing, and a package unpacked flat into Downloads or the Desktop would have had that folder moved aside
 // and removed). Up to `most` files under `folder` (relative, '/') that are not the game's: not named by its
 // rebuild-files.sha256, not under a `stay` entry, and not the kit's own (the manifest, a top-level rekit-*.txt, the
-// game-folder mark and the launcher's rebuild-game.txt, .DS_Store anywhere). Links are skipped (the manifest leaves
+// game-folder and games-folder marks and the launcher's rebuild-game.txt, .DS_Store anywhere). Links are skipped (the manifest leaves
 // them out). `no_manifest` set when the folder has no readable manifest (then nothing can be judged ours); `unseen` set
 // when part of it couldn't be read (a subfolder this user can't open): either one means the update is refused.
 std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest,
@@ -172,7 +179,9 @@ bool extract_appimage(const std::string& file, const std::string& to, const std:
 // The folder script's failure path leaves its reason in this file beside the script (the kit's update folder); the
 // next start logs it with the "did not finish" notice and removes it.
 inline constexpr const char* kUpdateFailedName = "rekit-update-failed.txt";
-std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart);
+// `dir`: the Setup's /DIR (an old-default copy moving into the family folder; "" the registered folder).
+std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart,
+                                 const std::string& dir = "");
 // `stay`: as swap_in's, moved from `target` into `fresh` before the old copy moves aside (so before it is removed), and
 // back on a failure.
 std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart,

@@ -1,0 +1,223 @@
+// The family folder (DESIGN.md, Where a game lives): battletech-root.txt, the root a game defaults to, which runs may
+// record it, where a game's folder L is per kind, the loose Mac app's move, and the release names from the catalog.
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "check.h"
+#include "rekit/family_root.h"
+#include "rekit/game_folder.h"
+#include "rekit/game_location.h"
+#include "rekit/manifest.h"
+#include "rekit/update.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+void put(const fs::path& p, const std::string& text) {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary) << text;
+}
+std::string read(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+// The process environment (std::getenv, which the kit's core reads), put back after.
+struct ProcessEnv {
+  std::vector<std::pair<std::string, std::string>> was;
+  std::vector<std::string> unset;
+  static void raw(const std::string& n, const char* v) {
+#if defined(_WIN32)
+    _putenv_s(n.c_str(), v ? v : "");
+#else
+    if (v) setenv(n.c_str(), v, 1);
+    else unsetenv(n.c_str());
+#endif
+  }
+  void set(const char* name, const std::string& value) {
+    if (const char* v = std::getenv(name)) was.push_back({name, v});
+    else unset.push_back(name);
+    raw(name, value.c_str());
+  }
+  ~ProcessEnv() {
+    for (const auto& [n, v] : was) raw(n, v.c_str());
+    for (const std::string& n : unset) raw(n, nullptr);
+  }
+};
+
+// A home of the test's own: the family's settings and default roots all under `home`.
+void own_home(ProcessEnv& env, const fs::path& home) {
+  env.set("HOME", home.string());
+  env.set("XDG_DATA_HOME", (home / "share").string());
+  env.set("APPDATA", (home / "Roaming").string());
+  env.set("LOCALAPPDATA", (home / "Local").string());
+  env.set("ProgramFiles", (home / "Program Files").string());
+  env.set("REKIT_APPLICATIONS", (home / "Applications-shared").string());
+  fs::create_directories(home / "Applications-shared");
+}
+
+fs::path fresh(const char* name) {
+  const fs::path d = fs::path(REKIT_TEST_TMP) / name;
+  std::error_code ec;
+  fs::remove_all(d, ec);
+  fs::create_directories(d);
+  return d;
+}
+
+}  // namespace
+
+TEST(family_root_record_reads_and_writes) {
+  rekit::FamilyRoot r;
+  EXPECT(rekit::parse_family_root("root=D:\\Games\r\nscope=user\nby=mw3\nat=2026-11-28\nfuture=x\n", &r));
+  EXPECT(r.root == "D:\\Games" && r.scope == "user" && r.by == "mw3" && r.at == "2026-11-28");
+  EXPECT(rekit::parse_family_root("root=C:\\a=b\n", &r) && r.root == "C:\\a=b");  // split at the first '='
+  EXPECT(!rekit::parse_family_root("scope=all\nby=launcher\n", &r));                // no root: not a record
+  const fs::path home = fresh("family-root-rw");
+  ProcessEnv env;
+  own_home(env, home);
+  EXPECT(!rekit::read_family_root(&r));
+  std::string error;
+  EXPECT(rekit::write_family_root({(home / "Pirate's Moon root").string(), "user", "pm", ""}, &error));
+  EXPECT(rekit::read_family_root(&r) && r.root == (home / "Pirate's Moon root").string() && r.by == "pm" && r.at.size() == 10);
+  EXPECT(fs::path(rekit::family_root_record_path()).filename() == rekit::kFamilyRootRecord);
+  EXPECT(!fs::exists(rekit::family_root_record_path() + ".part"));
+}
+
+TEST(family_root_default_and_fallbacks) {
+  const fs::path home = fresh("family-root-pick");
+  ProcessEnv env;
+  own_home(env, home);
+  std::string why;
+  const std::string d = rekit::default_family_root(false);
+  EXPECT(!d.empty() && fs::path(d).filename() == "BattleTech");
+#if defined(_WIN32)
+  EXPECT(d == (home / "Local" / "Programs" / "BattleTech").string());
+  EXPECT(rekit::default_family_root(true) == (home / "Program Files" / "BattleTech").string());
+#elif defined(__APPLE__)
+  EXPECT(d == (home / "Applications-shared" / "BattleTech").string());
+#else
+  EXPECT(d == (home / "BattleTech").string());
+#endif
+  EXPECT(rekit::family_root(false, &why) == d && why.empty());  // no record
+  std::string error;
+  const fs::path picked = home / "Games";
+  EXPECT(rekit::write_family_root({picked.string(), "user", "launcher", ""}, &error));
+  EXPECT(rekit::family_root(false, &why) == picked.string() && why.empty());  // gone, but it can be made again
+  EXPECT(rekit::family_root(true, &why) != picked.string() && why.find("one user's") != std::string::npos);
+#if !defined(_WIN32)
+  fs::create_directories(picked);
+  std::error_code ec;
+  fs::permissions(picked, fs::perms::owner_read | fs::perms::owner_exec, ec);
+  const std::string got = rekit::family_root(false, &why);
+  fs::permissions(picked, fs::perms::owner_all, ec);
+  EXPECT(got == d && why.find("can't be made or written") != std::string::npos);
+#endif
+}
+
+TEST(family_root_only_placements_record) {
+  const fs::path home = fresh("family-root-runs");
+  ProcessEnv env;
+  own_home(env, home);
+  EXPECT(rekit::may_record_run((home / "anywhere" / "BattleTech" / "MechWarrior 3").string(), false));
+  EXPECT(!rekit::may_record_run((home / "Downloads" / "Mech3-v1.8.3-win64").string(), false));  // never Downloads
+  EXPECT(rekit::may_record_run((fs::path(rekit::default_family_root(false)) / "MechWarrior 3").string(), false));
+  std::string error;
+  EXPECT(rekit::write_family_root({(home / "D-Games").string(), "user", "launcher", ""}, &error));
+  EXPECT(rekit::may_record_run((home / "D-Games" / "Pirate's Moon").string(), false));
+}
+
+TEST(game_location_by_kind) {
+  using K = rekit::InstallKind;
+  const fs::path home = fresh("game-location");
+  ProcessEnv env;
+  own_home(env, home);
+  const std::string root = rekit::default_family_root(false);
+  // A marked folder is L whatever the kind; a Setup's folder is L.
+  std::string error;
+  const fs::path marked = home / "Mine";
+  EXPECT(rekit::claim_game_folder(marked.string(), "pm", &error));
+  rekit::GameLocation l = rekit::game_location(marked.string(), "pm", "Pirate's Moon", K::kFolder);
+  EXPECT(l.folder == marked.string() && !l.move_mac_app);
+  EXPECT(rekit::game_location((home / "Setup").string(), "pm", "Pirate's Moon", K::kWindowsSetupUser).folder == (home / "Setup").string());
+  // A zip's folder: named for the game, or holding only its package's files; flat among others: the user folder.
+  const fs::path named = home / "Pirate's Moon";
+  put(named / "mw3pm", "p");
+  EXPECT(rekit::game_location(named.string(), "pm", "Pirate's Moon", K::kFolder).folder == named.string());
+  const fs::path pkg = home / "mw3pm-v1.4.3-win64";
+  put(pkg / "mw3pm", "p"), put(pkg / "lib" / "a.dll", "a");
+  EXPECT(rekit::write_manifest(pkg.string(), {}, nullptr, &error));
+  put(pkg / "install" / "x.zbd", "x");
+  EXPECT(rekit::game_location(pkg.string(), "pm", "Pirate's Moon", K::kFolder).folder == pkg.string());
+  put(pkg / "taxes.pdf", "the player's");
+  l = rekit::game_location(pkg.string(), "pm", "Pirate's Moon", K::kFolder);
+  EXPECT(l.folder.empty() && l.why.find("holds other files") != std::string::npos);
+  // An AppImage anywhere: <root>/<name>.
+  EXPECT(rekit::game_location((home / "Downloads" / "Mech3.AppImage").string(), "mw3", "MechWarrior 3", K::kAppImage).folder ==
+         (fs::path(root) / "MechWarrior 3").string());
+  // A Mac app loose in Applications: moved into <root>/<name>; anywhere else, where it is.
+  l = rekit::game_location((home / "Applications-shared" / "MechWarrior 3.app").string(), "mw3", "MechWarrior 3", K::kMacApp);
+  EXPECT(l.move_mac_app && l.folder == (fs::path(root) / "MechWarrior 3").string());
+  l = rekit::game_location((home / "Games" / "MechWarrior 3.app").string(), "mw3", "MechWarrior 3", K::kMacApp);
+  EXPECT(!l.move_mac_app && l.folder == (home / "Games").string());
+  // A build in its tree: the user folder.
+  EXPECT(rekit::game_location(home.string(), "mw3", "MechWarrior 3", K::kDevelopment).folder.empty());
+}
+
+TEST(game_location_moves_a_loose_mac_app) {
+  const fs::path home = fresh("mac-move");
+  ProcessEnv env;
+  own_home(env, home);
+  const fs::path apps = home / "Applications-shared", app = apps / "Pirate's Moon.app";
+  put(app / "Contents" / "MacOS" / "mw3pm", "p");
+  const fs::path root = apps / "BattleTech", folder = root / "Pirate's Moon";
+  put(root / "MechWarrior 3" / "rebuild-game-folder.txt", "game=mw3\n");  // another game's folder: fine, the root is shared
+  std::string moved, error;
+  EXPECT(rekit::move_mac_app_into(app.string(), folder.string(), "pm", &moved, &error));
+  EXPECT(moved == (folder / "Pirate's Moon.app").string() && read(folder / "Pirate's Moon.app" / "Contents" / "MacOS" / "mw3pm") == "p");
+  EXPECT(!fs::exists(app) && read(folder / rekit::kGameFolderMark).find("game=pm\n") != std::string::npos);
+  rekit::FamilyRoot r;
+  EXPECT(rekit::read_family_root(&r) && r.root == root.string() && r.by == "pm");
+  EXPECT(fs::exists(root / "MechWarrior 3" / "rebuild-game-folder.txt"));
+  // A folder by the game's name holding someone's files: refused, the app where it was.
+  const fs::path app2 = apps / "MechWarrior 3.app", theirs = home / "Elsewhere" / "MechWarrior 3";
+  put(app2 / "Contents" / "MacOS" / "mw3", "m"), put(theirs / "notes.txt", "mine");
+  EXPECT(!rekit::move_mac_app_into(app2.string(), theirs.string(), "mw3", &moved, &error) && !error.empty());
+  EXPECT(read(app2 / "Contents" / "MacOS" / "mw3") == "m" && !fs::exists(theirs / "MechWarrior 3.app"));
+}
+
+TEST(release_names_from_the_catalog) {
+  using K = rekit::InstallKind;
+  EXPECT(rekit::release_file_name("Mech3-PM-v{version}-win64.zip", "pm-v1.4.3") == "Mech3-PM-v1.4.3-win64.zip");
+  EXPECT(rekit::release_file_name("Mech3-{tag}-mac.dmg", "v1.8.3") == "Mech3-v1.8.3-mac.dmg");
+  const std::string cat =
+      "{\"games\": [{\"key\": \"pm\", \"assets\": {\"windows\": \"Mech3-PM-v{version}-win64.zip\", "
+      "\"windows_setup\": \"Mech3-PM-Setup-v{version}.exe\", \"mac\": \"Mech3-PM-v{version}-mac.dmg\", "
+      "\"linux\": \"Mech3-PM-v{version}-x86_64.AppImage\"}}, "
+      "{\"key\": \"bad\", \"assets\": {\"mac\": \"../x-{tag}.dmg\", \"linux\": \"plain.AppImage\", \"windows\": \"a b-{tag}.zip\"}}]}";
+  EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kWindowsSetupUser) == "Mech3-PM-Setup-v{version}.exe");
+  EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kMacApp) == "Mech3-PM-v{version}-mac.dmg");
+  EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kAppImage) == "Mech3-PM-v{version}-x86_64.AppImage");
+#if defined(_WIN32)
+  EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kFolder) == "Mech3-PM-v{version}-win64.zip");
+#else
+  EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kFolder) == "Mech3-PM-v{version}-x86_64.AppImage");
+#endif
+  EXPECT(rekit::catalog_file_pattern(cat, "bad", K::kMacApp).empty());     // a path
+  EXPECT(rekit::catalog_file_pattern(cat, "bad", K::kAppImage).empty());   // no {tag} or {version}
+  EXPECT(rekit::catalog_file_pattern(cat, "mw3", K::kMacApp).empty());     // no entry: the built-in name
+  EXPECT(rekit::catalog_file_pattern(cat, "pm", K::kUnknown).empty());
+  EXPECT(rekit::catalog_file_pattern("not json", "pm", K::kMacApp).empty());
+}
+
+TEST(setup_script_moves_with_dir) {
+  const std::string s = rekit::windows_setup_script("C:\\T\\Setup.exe", false, 7, "C:\\Fam\\BattleTech\\MechWarrior 3\\mw3.exe",
+                                                    "C:\\Fam\\BattleTech\\MechWarrior 3");
+  EXPECT(s.find("/CURRENTUSER \"/DIR=C:\\Fam\\BattleTech\\MechWarrior 3\"") != std::string::npos);
+  EXPECT(rekit::windows_setup_script("C:\\T\\Setup.exe", true, 7, "C:\\a\\mw3.exe").find("/DIR") == std::string::npos);
+  EXPECT(rekit::windows_setup_script("C:\\T\\Setup.exe", false, 7, "", "C:\\100%\\x").empty());
+}

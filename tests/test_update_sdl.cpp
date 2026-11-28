@@ -3,6 +3,7 @@
 // (a folder and an AppImage; no restart), the finished update's count and the start-up check's rules.
 #include <SDL3/SDL.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -255,4 +256,47 @@ TEST(update_sdl_blocked_at_a_drive_root) {
   EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).find("top of its drive") != std::string::npos);
   w.src.target = (w.root / "Demo").string();
   EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).find("top of its drive") == std::string::npos);
+}
+
+// A Windows Setup copy's update (DESIGN.md, Existing installs): one in an old default folder moves into the family
+// folder (the Setup's /DIR); one the player put anywhere else stays.
+TEST(update_sdl_setup_moves_only_old_defaults) {
+  const fs::path home = fs::path(REKIT_TEST_TMP) / "setup-move";
+  std::error_code ec;
+  fs::remove_all(home, ec);
+  fs::create_directories(home / "Program Files" / "Pirate's Moon Rebuild");
+  struct Saved {
+    std::vector<std::pair<std::string, std::string>> was;
+    void set(const char* n, const std::string& v) {
+      was.push_back({n, std::getenv(n) ? std::getenv(n) : "\x01"});
+#if defined(_WIN32)
+      _putenv_s(n, v.c_str());
+#else
+      setenv(n, v.c_str(), 1);
+#endif
+    }
+    ~Saved() {
+      for (auto it = was.rbegin(); it != was.rend(); ++it) {
+#if defined(_WIN32)
+        _putenv_s(it->first.c_str(), it->second == "\x01" ? "" : it->second.c_str());
+#else
+        if (it->second == "\x01") unsetenv(it->first.c_str());
+        else setenv(it->first.c_str(), it->second.c_str(), 1);
+#endif
+      }
+    }
+  } env;
+  for (const char* v : {"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"}) env.set(v, (home / "Program Files").string());
+  env.set("LOCALAPPDATA", (home / "Local").string()), env.set("APPDATA", (home / "Roaming").string());
+  env.set("HOME", home.string()), env.set("XDG_DATA_HOME", (home / "share").string());
+  env.set("REKIT_APPLICATIONS", (home / "Applications").string());
+  fs::create_directories(home / "Applications");
+  UpdateSource src;
+  src.game_name = "Pirate's Moon", src.old_defaults = {"Pirate's Moon Rebuild"};
+  const std::string to = rekit::sdl::setup_move_dir(src, (home / "Program Files" / "Pirate's Moon Rebuild").string(), false);
+  EXPECT(!to.empty() && fs::path(to).filename() == "Pirate's Moon" && fs::path(to).parent_path().filename() == "BattleTech");
+  EXPECT(rekit::sdl::setup_move_dir(src, (home / "D-Games" / "Pirate's Moon Rebuild").string(), false).empty());  // a pick
+  src.old_defaults.clear();
+  EXPECT(rekit::sdl::setup_move_dir(src, (home / "Program Files" / "Pirate's Moon Rebuild").string(), false).empty());
+  fs::remove_all(home, ec);
 }

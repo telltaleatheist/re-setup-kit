@@ -34,6 +34,12 @@ struct UpdateSource {
   // refused.
   std::vector<std::string> stay = {"install", "music", "video", "rebuild-game-folder.txt"};
   std::vector<std::string> restart_args;  // the restarted program's arguments
+  // The game's folder name in the family folder ("MechWarrior 3", "Pirate's Moon"; DESIGN.md, Where a game lives).
+  std::string game_name;
+  // Windows Setup: the folder names its earlier Setups defaulted to ("MechWarrior 3 Rebuild"), under Program Files,
+  // Program Files (x86) or %LOCALAPPDATA%\Programs. A copy in one moves into <family root>\<game_name> at its update
+  // (the Setup's /DIR); any other folder is the player's pick and stays.
+  std::vector<std::string> old_defaults;
   // --- For checks.
   std::string temp;          // the downloads' folder's parent; "": the system's temp folder
   bool allow_file = false;   // file:/// catalogs, homes and files
@@ -45,6 +51,16 @@ constexpr int kBackupsKept = 5;
 constexpr int kAppImageSeconds = 120;  // an AppImage release unpacking itself for a folder copy (extract_appimage)
 constexpr const char* kUpdateMark = "rekit-update-download.txt";
 constexpr const char* kCountAgent = "game";  // the count's launcher= when a game updated itself
+
+// The Setup's /DIR for an update of a Windows Setup copy in `program_dir`: <family root>\<game_name> when that folder is
+// one of src.old_defaults, else "" (the registered folder: a player's pick is never moved).
+std::string setup_move_dir(const UpdateSource& src, const std::string& program_dir, bool all_users);
+
+// A Mac app run from directly in /Applications or ~/Applications, at its start (DESIGN.md, Existing installs): moved
+// into <family root>/<name> (game_location, move_mac_app_into) and started again from there; true when it was, and
+// this program should quit now. Never from a translocated or read-only place; a failure is logged and the game goes on
+// where it is. Nothing on other systems.
+bool move_loose_mac_app_at_start(const std::string& key, const std::string& name, const std::function<void(const std::string&)>& log);
 
 // RE_LAUNCHER is set: the launcher started this program (it checks for updates itself; no start-up prompt).
 bool launched_by_launcher();
