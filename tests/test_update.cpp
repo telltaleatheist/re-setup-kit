@@ -290,26 +290,35 @@ TEST(update_foreign_files) {
   const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-foreign";
   fs::remove_all(dir);
   const fs::path g = dir / "Pirate's Moon";  // the apostrophe the family's names carry
-  bool none = false;
+  bool none = false, unseen = false;
   put(g / "demo", "p"), put(g / "lib" / "x.dll", "x");
-  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none).empty() && none);  // no record
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty() && none);  // no record
   std::string error;
   EXPECT(rekit::write_manifest(g.string(), {}, nullptr, &error));
-  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none).empty() && !none);
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty() && !none);
   put(g / "install" / "deep" / "a.zbd", "a"), put(g / "rekit-update-failed.txt", "r"), put(g / "rebuild-game-folder.txt", "m");
   put(g / "rebuild-game.txt", "l"), put(g / "lib" / ".DS_Store", "d");
-  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none).empty());
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty());
 #if !defined(_WIN32)
   std::error_code ec;
   fs::create_directory_symlink(dir, g / "AppRun", ec);  // a link, even to a folder holding strangers: not judged
-  EXPECT(!ec && rekit::foreign_files(g.string(), {"install"}, 10, &none).empty());
+  EXPECT(!ec && rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty());
 #endif
   put(g / "lib" / "notes.txt", "n"), put(g / "rekit-mine.dat", "n"), put(g / "deeper" / "rekit-x.txt", "n");
-  std::vector<std::string> got = rekit::foreign_files(g.string(), {"install"}, 10, &none);
+  std::vector<std::string> got = rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen);
   std::sort(got.begin(), got.end());
   EXPECT(got == (std::vector<std::string>{"deeper/rekit-x.txt", "lib/notes.txt", "rekit-mine.dat"}));
-  EXPECT(rekit::foreign_files(g.string(), {"install"}, 2, &none).size() == 2);
-  EXPECT(rekit::foreign_files(g.string(), {}, 10, &none).size() == 4);  // install/ is judged when it doesn't stay
+  EXPECT(rekit::foreign_files(g.string(), {"install"}, 2, &none, &unseen).size() == 2);
+  EXPECT(rekit::foreign_files(g.string(), {}, 10, &none, &unseen).size() == 4);  // install/ is judged when it doesn't stay
+  EXPECT(!unseen);
+#if !defined(_WIN32)
+  // A subfolder this user can't open: what it holds is unseen, so the update must not go ahead.
+  put(g / "locked" / "inside.txt", "?");
+  fs::permissions(g / "locked", fs::perms::none, ec);
+  rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen);
+  fs::permissions(g / "locked", fs::perms::owner_all, ec);
+  EXPECT(unseen);
+#endif
   fs::remove_all(dir);
 }
 

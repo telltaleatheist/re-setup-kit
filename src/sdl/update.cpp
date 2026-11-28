@@ -245,8 +245,11 @@ std::string update_blocked(const UpdateSource& src, InstallKind kind) {
     return "This copy sits at the top of its drive (" + target.string() +
            "), so it can't update itself: move its files into a folder, or get the new version from its release page.";
   if (kind == InstallKind::kFolder) {  // only a folder that is the game's is replaced whole
-    bool no_manifest = false;
-    const std::vector<std::string> other = foreign_files(target.string(), src.stay, 3, &no_manifest);
+    bool no_manifest = false, unseen = false;
+    const std::vector<std::string> other = foreign_files(target.string(), src.stay, 3, &no_manifest, &unseen);
+    if (unseen && other.empty())
+      return "Not everything in this copy's folder (" + target.string() + ") could be checked, and an update replaces the whole "
+             "folder, so it can't update itself: get the new version from its release page.";
     if (no_manifest)
       return "This copy's folder (" + target.string() + ") has no record of the game's files, so it can't update itself: get the new "
              "version from its release page.";

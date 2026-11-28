@@ -274,9 +274,10 @@ std::vector<std::string> clear_stale_old(const std::string& target, const std::s
   return said;
 }
 
-std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest) {
+std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest,
+                                       bool* unseen) {
   std::vector<std::string> out;
-  *no_manifest = false;
+  *no_manifest = false, *unseen = false;
   std::error_code ec;
   const fs::path root(folder);
   std::ifstream f(root / kFilesManifest, std::ios::binary);
@@ -294,6 +295,7 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
     const std::string top = rel.begin()->string(), path = rel.generic_string();
     if (std::find(stay.begin(), stay.end(), top) != stay.end()) {  // what stays with the copy: not looked inside
       if (it->is_directory(ec) && !it->is_symlink(ec)) it.disable_recursion_pending();
+      if (ec) break;
       continue;
     }
     // A link is never followed and never judged: the manifest leaves links out (an AppImage's AppRun, a library's
@@ -310,6 +312,7 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
       continue;
     if (!std::binary_search(named.begin(), named.end(), path)) out.push_back(path);
   }
+  if (ec) *unseen = true;  // the walk stopped on something it couldn't read: what it didn't see may not be the game's
   return out;
 }
 

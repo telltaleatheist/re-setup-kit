@@ -122,8 +122,10 @@ std::vector<std::string> clear_stale_old(const std::string& target, const std::s
 // and removed). Up to `most` files under `folder` (relative, '/') that are not the game's: not named by its
 // rebuild-files.sha256, not under a `stay` entry, and not the kit's own (the manifest, a top-level rekit-*.txt, the
 // game-folder mark and the launcher's rebuild-game.txt, .DS_Store anywhere). Links are skipped (the manifest leaves
-// them out). `no_manifest` set when the folder has no readable manifest (then nothing can be judged ours).
-std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest);
+// them out). `no_manifest` set when the folder has no readable manifest (then nothing can be judged ours); `unseen` set
+// when part of it couldn't be read (a subfolder this user can't open): either one means the update is refused.
+std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest,
+                                       bool* unseen);
 
 // The player's files are backed up before an update changes anything with rekit/backup.h (back_up).
 

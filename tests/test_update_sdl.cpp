@@ -237,6 +237,15 @@ TEST(update_sdl_blocked_on_a_folder_not_the_games) {
   why = rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder);
   EXPECT(why.find("holiday/photo.jpg") != std::string::npos && why.find("release page") != std::string::npos);
   EXPECT(read(game / "holiday" / "photo.jpg") == "the player's" && read(game / "demo") == "the program");
+#if !defined(_WIN32)
+  fs::remove_all(game / "holiday");
+  put(game / "locked" / "inside.txt", "?");
+  std::error_code ec;
+  fs::permissions(game / "locked", fs::perms::none, ec);
+  why = rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder);
+  fs::permissions(game / "locked", fs::perms::owner_all, ec);
+  EXPECT(why.find("could be checked") != std::string::npos);
+#endif
 }
 
 // A folder copy at a drive's top (E:\ on Windows, / here): nothing can move a drive aside, so no update is tried.
