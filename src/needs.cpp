@@ -1,0 +1,179 @@
+#include "rekit/needs.h"
+
+#include <algorithm>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+
+#include "rekit/family_root.h"
+#include "rekit/game_folder.h"
+#include "rekit/manifest.h"
+#include "rekit/shared_original.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <unistd.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace rekit {
+namespace {
+
+std::string read_text(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+long this_pid() {
+#if defined(_WIN32)
+  return static_cast<long>(GetCurrentProcessId());
+#else
+  return static_cast<long>(getpid());
+#endif
+}
+
+bool pid_alive(long pid) {
+  if (pid <= 0) return false;
+#if defined(_WIN32)
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+  if (!h) return false;
+  DWORD code = 0;
+  const bool alive = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+  CloseHandle(h);
+  return alive;
+#else
+  return kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
+bool holds_files(const fs::path& p) {
+  std::error_code ec;
+  return fs::exists(fs::symlink_status(p, ec)) && !(fs::is_directory(fs::symlink_status(p, ec)) && fs::is_empty(p, ec));
+}
+
+}  // namespace
+
+std::string need_root(bool all_users, std::string* why) {
+  FamilyRoot rec;
+  std::string root;
+  if (read_family_root(&rec) && !rec.root.empty() && (all_users || rec.scope != "all")) root = rec.root;
+  if (root.empty()) root = default_family_root(all_users);
+  if (root.empty()) return *why = "no family folder can be named here", std::string();
+  if (!can_write_or_make(root)) return *why = root + " can't be written", std::string();
+  return root;
+}
+
+std::vector<std::string> need_places(const std::string& folder_name, const std::string& user_folder_name, bool all_users) {
+  std::string why;
+  const std::string root = need_root(all_users, &why), settings = family_settings_root();
+  return {root.empty() || folder_name.empty() ? std::string() : (fs::path(root) / folder_name / "install").string(),
+          settings.empty() || user_folder_name.empty() ? std::string() : (fs::path(settings) / user_folder_name / "install").string()};
+}
+
+bool add_need_user(const std::string& install, const std::string& key, std::string* error) {
+  std::vector<std::string> users = need_users(install);
+  if (std::find(users.begin(), users.end(), key) != users.end()) return true;
+  users.push_back(key);
+  std::string text = "# The games that rely on these files besides their own (rekit/needs.h): an uninstall names them.\n";
+  for (const std::string& u : users) text += u + "\n";
+  const fs::path out = fs::path(install) / kUsersRecord, part = fs::path(install) / (std::string(kUsersRecord) + ".part");
+  std::error_code ec;
+  {
+    std::ofstream f(part, std::ios::binary | std::ios::trunc);
+    f << text;
+    f.close();
+    if (!f) return fs::remove(part, ec), *error = "the users record could not be written", false;
+  }
+  fs::rename(part, out, ec);
+  if (ec) return fs::remove(part, ec), *error = "the users record could not be written", false;
+  return true;
+}
+
+std::vector<std::string> need_users(const std::string& install) {
+  std::vector<std::string> out;
+  std::istringstream in(read_text(fs::path(install) / kUsersRecord));
+  for (std::string line; std::getline(in, line);) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+    if (!line.empty() && line[0] != '#' && std::find(out.begin(), out.end(), line) == out.end()) out.push_back(line);
+  }
+  return out;
+}
+
+NeedInstall install_need(const std::string& folder_name, const std::string& folder_key, const std::string& user_folder_name,
+                         bool all_users, const std::string& user_key, const std::string& source_sha256,
+                         const std::string& source_name, const std::function<bool(const std::string& out, std::string* why)>& fill) {
+  NeedInstall r;
+  std::error_code ec;
+  // The place: that game's own folder in the family root, else its user folder.
+  std::string why, place;
+  const std::string root = need_root(all_users, &why);
+  if (!root.empty() && !folder_name.empty()) {
+    const std::string l = (fs::path(root) / folder_name).string();
+    std::string claim;
+    if (claim_game_folder(l, folder_key, &claim)) place = l;
+    else why = claim;
+  }
+  if (place.empty()) {
+    const std::string settings = family_settings_root();
+    if (settings.empty() || user_folder_name.empty()) return r.why = "nowhere to put them (" + why + ")", r;
+    place = (fs::path(settings) / user_folder_name).string();
+    fs::create_directories(place, ec);
+    if (ec) return r.why = place + " could not be made", r;
+  }
+  const fs::path to = fs::path(place) / "install", part = fs::path(place) / "install.part";
+  if (holds_files(to)) return r.busy = true, r.why = to.string() + " holds files already", r;
+  // The claim: one mkdir. A killed try's (its mark, its process gone) is cleared first.
+  if (fs::exists(fs::symlink_status(part, ec))) {
+    const std::string mark = read_text(part / kNeedPartMark);
+    const size_t at = mark.find("pid=");
+    const long pid = at == std::string::npos ? 0 : std::atol(mark.c_str() + at + 4);
+    if (mark.empty() || fs::is_symlink(fs::symlink_status(part, ec))) return r.busy = true, r.why = part.string() + " is another setup's", r;
+    if (pid_alive(pid)) return r.busy = true, r.why = part.string() + " is being filled by another setup", r;
+    fs::remove_all(part, ec);
+  }
+  if (!fs::create_directory(part, ec) || ec) return r.busy = true, r.why = part.string() + " could not be claimed", r;
+  {
+    std::ofstream m(part / kNeedPartMark, std::ios::binary);
+    m << "# The setup kit installing another game's files here (rekit/needs.h).\npid=" << this_pid() << "\nat=" << std::time(nullptr) << "\n";
+    m.close();
+    if (!m) return fs::remove_all(part, ec), r.why = part.string() + " could not be marked", r;
+  }
+  const fs::path inner = part / "install";
+  std::string fill_why;
+  bool filled = false;
+  try {
+    filled = fill(inner.string(), &fill_why);
+  } catch (const std::exception& e) {
+    fill_why = e.what();
+  }
+  if (!filled || !fs::is_directory(inner, ec)) {
+    fs::remove_all(part, ec);
+    r.cancelled = fill_why == "cancelled";
+    return r.why = fill_why.empty() ? std::string("the files could not be installed") : fill_why, r;
+  }
+  if (holds_files(to)) {  // another writer finished first
+    fs::remove_all(part, ec);
+    return r.busy = true, r.why = to.string() + " was filled by another setup meanwhile", r;
+  }
+  if (fs::exists(to, ec)) fs::remove(to, ec);  // empty
+  fs::rename(inner, to, ec);
+  if (ec) {
+    fs::remove_all(part, ec);
+    return r.busy = true, r.why = to.string() + " could not be put in place", r;
+  }
+  fs::remove_all(part, ec);
+  std::string error;
+  write_manifest(to.string(), {}, nullptr, &error);
+  if (!source_sha256.empty()) write_source_record(to.string(), source_sha256, source_name, "", &error);
+  if (!user_key.empty()) add_need_user(to.string(), user_key, &error);
+  r.ok = true, r.install = to.string();
+  return r;
+}
+
+}  // namespace rekit
