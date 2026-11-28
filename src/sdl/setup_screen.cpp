@@ -1415,8 +1415,8 @@ void Screen::preview(const std::string& what) {
     auto w = std::make_unique<Work>();
     w->kind = Work::kNeed;
     w->title = "GETTING " + upper(g_.needs[0].title) + "'S GAME FILES";
-    w->sub = "1 of " + std::to_string(rows_.size()) + "  Â·  From the Internet Archive  Â·  " + detail::megabytes(o.size);
-    const Progress p{"Downloading", 0.25, "263 of 625 MB  Â·  4.1 MB/s"};
+    w->sub = "1 of " + std::to_string(rows_.size()) + "  \xC2\xB7  From the Internet Archive  \xC2\xB7  " + detail::megabytes(o.size);
+    const Progress p{"Downloading", 0.25, "263 of 625 MB  \xC2\xB7  4.1 MB/s"};
     w->progress = p;
     return start_work(std::move(w), [p](const ProgressFn& f) {
       while (f(p)) SDL_Delay(5);
