@@ -449,6 +449,17 @@ for a folder install the path that marks the folder as the game's.
   unpacked flat into Downloads would have had the whole of Downloads
   moved aside and removed. `stay` defaults to `install`, `music`, `video`
   and the mark; a game adds whatever else it keeps there.
+- **The kit's own update log** (2026-11-28). Each step of an update is
+  also appended to `update.log` in the user folder (never beside the
+  program), one line after the local time: UPDATE NOW (marked `== `),
+  the download and its source with the signed sums checked, the swap (or
+  the Windows swap after the game closes), the updated words with the
+  backup, any failure, and from the next start "finished A to B" or "did
+  not finish" with the helper's reason. A game's own log may start anew
+  each time, and a restarted Mac app's output goes nowhere; this file is
+  kept across the restart. It is rewritten whole through a `.new` file,
+  trimmed to the last 5 updates and 200 lines (`append_update_log`,
+  `trim_update_log`), and writing it never stops an update.
 - **Checks:** tests/test_update.cpp (the logic), test_update_sdl.cpp and
   test_update_menu.cpp against `file:///` stand-ins signed with test keys
   (tests/update_world.h), with `REKIT_MENU_SHOTS=<dir>` saving the prompt
