@@ -571,20 +571,17 @@ is the parent of the resulting game folder. Picking `D:\Games` gives
 
 ### Updates keep L's files
 
-`UpdateSource::stay` defaults to `{"install", "rebuild-game-folder.txt"}`. A
+`UpdateSource::stay` defaults to `{"install", "music", "video", "rebuild-game-folder.txt"}` (`music/` and `video/` are what `media_dir` puts in a marked L). A
 game that keeps more in L adds its own names (Revenge's `REVENGE.CFG`). A folder
 update moves them into the new copy before the old one goes aside (the Updates
 section).
 
-**A folder update only replaces a folder that is the game's.** Today the kit
-checks nothing in it. `update_target` takes the program's folder (kFolder),
-`swap_in` and `windows_folder_script` replace it whole, and only a leftover
-`.new` or `.old` is judged by the marker. So a package unpacked flat into a
-folder holding other things (Downloads, the Desktop) would have that whole
-folder moved aside. From this kit on, the update refuses, with a plain message,
-a folder holding a file that its `rebuild-files.sha256` does not name and that
-is not under a `stay` entry or one of the kit's own files
-(`rekit-*.txt`, `.DS_Store`). It never moves such a folder aside. A launcher-installed copy is updated by the launcher through
+**A folder update only replaces a folder that is the game's** (merged
+2026-11-28, the Updates section): one with no `rebuild-files.sha256`, one
+holding a file it doesn't name outside `stay` and the kit's own files, or one
+the walk couldn't fully read, is refused before anything is downloaded. So
+`game_location` never treats a flat-unpacked folder as L, and the update never
+moves one aside. A launcher-installed copy is updated by the launcher through
 `swap_in` with the same list, plus what the launcher keeps there.
 
 **One copy, one updater**, decided by the copy's kind:
