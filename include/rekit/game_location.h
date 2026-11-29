@@ -42,7 +42,8 @@ bool move_mac_app_into(const std::string& app, const std::string& folder, const 
 // The original's files a game copied into its user folder's install/ before it had a folder L (every copy so far),
 // moved once into `to`, L/install (DESIGN.md, Existing installs). Only when `from` is the game's own (`owned(from)`:
 // its mark or its manifest; never a player's copy read in place), it is the copy in use (`remembered`, the path the
-// game's own record names, names `from`, or is ""), and `to` is missing or an empty folder. An existing `to` (a Setup
+// game's own record names, names `from`, or is ""), and `to` is missing or an empty folder. Never into `from` itself or a
+// folder inside it, by their real paths (refused before anything is done). An existing `to` (a Setup
 // made it, with its own rights) is never renamed over: it is filled by copy, its mark (kMoveFillMark) written first and
 // turned into kMovePartMark when the copy is whole, then `from` removed; a fill stopped part way is cleared (only the
 // files `from` holds) and made again. A missing `to` on the same disk is a

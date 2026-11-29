@@ -216,6 +216,24 @@ void clear_copied(const fs::path& to, const std::vector<std::pair<fs::path, uint
     for (fs::path d = (to / e.first).parent_path(); d != to && d.string().size() > to.string().size(); d = d.parent_path())
       if (is_link(d) || !fs::is_directory(d, ec) || !fs::is_empty(d, ec) || !fs::remove(d, ec)) break;
 }
+// `inner` is `outer` or a folder inside it, by their real paths, part by part. The real path (links resolved as far as
+// the path exists) also gives the folder's own case on Windows and the Mac, so another case of the same folder matches.
+bool at_or_inside(const fs::path& outer, const fs::path& inner) {
+  std::error_code ec;
+  const auto real = [&ec](const fs::path& p) {
+    fs::path r = fs::weakly_canonical(p, ec);
+    if (ec) ec.clear(), r = fs::absolute(p, ec).lexically_normal();
+    return r;
+  };
+  const fs::path o = real(outer), i = real(inner);
+  auto a = o.begin(), b = i.begin();
+  for (; a != o.end(); ++a, ++b) {
+    if (a->empty() && std::next(a) == o.end()) break;  // a trailing separator
+    if (b == i.end()) return false;
+    if (*a != *b) return false;
+  }
+  return true;
+}
 bool same_place(const std::string& a, const fs::path& b) {
   std::error_code ec;
   if (fs::exists(a, ec) && fs::exists(b, ec)) return fs::equivalent(a, b, ec);
@@ -229,6 +247,12 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
   std::error_code ec;
   const fs::path f(from), t(to), part = fs::path(to + ".part");
   if (from.empty() || to.empty()) return r.why = "no game files to move", r;
+  // Never into the same folder or one inside it (2026-11-29): a copy there would be removed with the old copy, and a
+  // stopped move's mark there would remove the folder holding it. Checked before anything else is looked at or done.
+  if (at_or_inside(f, t))
+    return r.why = at_or_inside(t, f) ? "the game files are already in " + to
+                                      : to + " is inside " + from + ", and a folder can't move into itself: the game files are read where they are",
+           r;
   // A copy put in place by a move stopped before its mark went (the mark goes last): finished now, the old copy removed
   // when it is still the game's own one in use.
   if (!is_link(t) && fs::is_regular_file(t / kMovePartMark, ec)) {

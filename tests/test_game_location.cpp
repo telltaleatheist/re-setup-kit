@@ -1,6 +1,7 @@
 // The family folder (DESIGN.md, Where a game lives): battletech-root.txt, the root a game defaults to, which runs may
 // record it, where a game's folder L is per kind, the loose Mac app's move, and the release names from the catalog.
 #include <cstdlib>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -274,6 +275,38 @@ TEST(move_user_install_moves_once) {
   // Again: nothing to move.
   m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(!m.moved && whole(to));
+  // Into itself, or a folder inside it (2026-11-29): refused before anything is done, by any spelling of the path,
+  // on the copy path too (REKIT_MOVE_COPY), and with a stopped move's mark already there; nothing moved or removed.
+  from = base / "s" / "user" / "install";
+  fill(from);
+  env.set("REKIT_MOVE_COPY", "");  // put back after the test; "" is no copy
+  for (const bool copy : {false, true}) {
+    ProcessEnv::raw("REKIT_MOVE_COPY", copy ? "1" : "");
+    for (const fs::path& into : {from, fs::path(from.string() + "/"), from / ".." / "install", from / "L" / "install", from / "zbd" / "x"}) {
+      m = rekit::move_user_install(from.string(), into.string(), owned, "");
+      std::printf("  into itself: %s\n", m.why.c_str());
+      EXPECT(!m.moved && whole(from) && fs::exists(from / "mw3-install.txt"));
+      EXPECT(m.why.find(into == from / "L" / "install" || into == from / "zbd" / "x" ? "can't move into itself" : "already in") !=
+             std::string::npos);
+    }
+  }
+  ProcessEnv::raw("REKIT_MOVE_COPY", "");
+  EXPECT(!fs::exists(from / "L") && !fs::exists(from / "zbd" / "x") && !fs::exists(from.string() + "/L/install.part"));
+#if defined(_WIN32) || defined(__APPLE__)
+  {  // another case of the same folder, where folders have none: its real path is the same
+    std::string upper = (from / "L" / "install").string();
+    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    m = rekit::move_user_install(from.string(), upper, owned, "");
+    EXPECT(!m.moved && whole(from) && m.why.find("can't move into itself") != std::string::npos);
+  }
+#endif
+  put(from / "zbd" / "x" / rekit::kMovePartMark, "a stopped move's mark, inside the copy\n");
+  m = rekit::move_user_install(from.string(), (from / "zbd" / "x").string(), owned, "");
+  EXPECT(!m.moved && whole(from) && fs::exists(from / "zbd" / "x" / rekit::kMovePartMark));
+  // A folder beside it whose name only starts with the same letters is no folder inside it: moved.
+  fs::remove_all(from / "zbd" / "x", ec);
+  m = rekit::move_user_install(from.string(), from.string() + "-moved", owned, "");
+  EXPECT(m.moved && whole(fs::path(from.string() + "-moved")) && !fs::exists(from));
   // A player's own copy (no mark): read where it is.
   from = base / "b" / "user" / "install", to = base / "b" / "L" / "install";
   fill(from);
