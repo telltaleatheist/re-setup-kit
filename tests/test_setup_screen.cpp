@@ -962,9 +962,11 @@ TEST(setup_original_download_resumes_after_a_dropped_connection) {
 #if !defined(_WIN32)
 // A slow source left for the next (2026-11-29, rekit/slow_watch.h): a stand-in server on this computer sends the first
 // source at about 20 KB/s and the second at full speed; the rule's times divided by 20 (REKIT_SWITCH_DIVIDE: a 3 s
-// grace, a 1.5 s window, 60 s in all). Too slow: left at the grace for the second, which arrives whole; too long at
-// its speed (the floor off): the same; both rules off: the first finishes; the player's cancel: cancelled, nothing
-// asked of the second. The first's part never stays.
+// grace, a 1.5 s window, 60 s in all). Too slow: left at the grace for the second, which arrives whole, and the work's
+// line names the second's source; too long at its speed (the floor off): the same; both rules off: the first
+// finishes; the player's cancel: cancelled, nothing asked of the second. A first source of no known size streaming
+// at about 640 KB/s is watched by its bytes on disk, so it is never left as stalled: it arrives whole (then fails
+// only its size check). The first's part never stays.
 TEST(setup_original_leaves_a_slow_source_for_the_next) {
   auto body_of = [](size_t n, int seed) {
     std::string b(n, '\0');
@@ -982,12 +984,14 @@ TEST(setup_original_leaves_a_slow_source_for_the_next) {
     bool small_first, cancel;
     const char* logged;  // in the result's detail, "" none
     bool second;         // the file kept is the second source's
+    bool steady_unsized = false;  // the first at about 640 KB/s, its size not given
   };
   const Case cases[] = {
       {"too slow", "{}", false, false, "too slow (", true},
       {"too long", R"({"download_switch_bytes_per_second": 0})", false, false, "would take about 3 min more", true},
       {"both off", R"({"download_switch_bytes_per_second": 0, "download_switch_max_seconds": 0})", true, false, "", false},
       {"cancelled", "{}", false, true, "", false},
+      {"no size", "{}", false, false, "it is 3000000 bytes, not 0", true, true},
   };
   for (const Case& c : cases) {
     const int srv = socket(AF_INET, SOCK_STREAM, 0);
@@ -1022,8 +1026,8 @@ TEST(setup_original_leaves_a_slow_source_for_the_next) {
 #else
         const int flags = 0;
 #endif
-        for (size_t at = 0; at < out.size();) {  // the first: 2 KB each 100 ms
-          const size_t piece = slow ? std::min<size_t>(2000, out.size() - at) : out.size() - at;
+        for (size_t at = 0; at < out.size();) {  // the first: 2 KB each 100 ms (64 KB for the steady one)
+          const size_t piece = slow ? std::min<size_t>(c.steady_unsized ? 64000 : 2000, out.size() - at) : out.size() - at;
           const ssize_t sent = send(k, out.data() + at, piece, flags);
           if (sent <= 0) break;
           at += static_cast<size_t>(sent);
@@ -1039,15 +1043,17 @@ TEST(setup_original_leaves_a_slow_source_for_the_next) {
     env.set("REKIT_LOCAL_HTTP", "1"), env.set("REKIT_SWITCH_DIVIDE", "20");
     const std::string base = "http://127.0.0.1:" + std::to_string(ntohs(a.sin_port));
     std::vector<rekit::OriginalSource> sources(2);
-    sources[0].url = base + "/first.zip", sources[0].name = "first.zip", sources[0].size = first.size(), sources[0].sha256 = sum(first);
+    sources[0].url = base + "/first.zip", sources[0].name = "first.zip", sources[0].size = c.steady_unsized ? 0 : first.size();
+    sources[0].sha256 = sum(first), sources[0].note = "the Internet Archive";
     sources[1].url = base + "/second.zip", sources[1].name = "second.zip", sources[1].size = fast.size(), sources[1].sha256 = sum(fast);
-    sources[1].compact = true;
+    sources[1].compact = true, sources[1].note = "the compact copy";
     const std::string dir = tmp(std::string("slow-") + c.name);
     fs::remove_all(dir, ec), fs::create_directories(dir, ec);
-    std::vector<std::string> shown;
+    std::vector<std::string> shown, from;
     const uint64_t t0 = SDL_GetTicks();
     const rekit::sdl::InstallResult r = rekit::sdl::fetch_original(sources, dir, false, [&](const rekit::sdl::Progress& p) {
       if (shown.empty() || shown.back() != p.message) shown.push_back(p.message);
+      if (from.empty() || from.back() != p.from) from.push_back(p.from);
       return !(c.cancel && SDL_GetTicks() - t0 > 1000);
     });
     const uint64_t took = SDL_GetTicks() - t0;
@@ -1065,7 +1071,12 @@ TEST(setup_original_leaves_a_slow_source_for_the_next) {
     EXPECT(r.install_dir == (fs::path(dir) / (c.second ? "second.zip" : "first.zip")).string());
     EXPECT(read(r.install_dir) == (c.second ? fast : first));
     EXPECT(asked == (c.second ? std::vector<std::string>{"first", "second"} : std::vector<std::string>{"first"}));
+    if (c.steady_unsized) {  // never left for slowness: it came whole, and only its size (0 given) refused it
+      EXPECT(r.detail.find(c.logged) == 0 && r.detail.find("trying") == std::string::npos && took >= 4000);
+      continue;
+    }
     if (c.second) {
+      EXPECT((from == std::vector<std::string>{"From the Internet Archive  \xC2\xB7  3.0 MB", "From the compact copy  \xC2\xB7  2.0 MB"}));
       EXPECT(r.detail.find(std::string("first.zip from 127.0.0.1: ") + c.logged) == 0 &&
              r.detail.find(": trying second.zip from 127.0.0.1") != std::string::npos);
       EXPECT(!fs::exists(fs::path(dir) / "first.zip") && shown.size() == 2 && shown[1] == "second.zip");

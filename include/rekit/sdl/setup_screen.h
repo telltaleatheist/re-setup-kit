@@ -47,6 +47,9 @@ struct Progress {
   std::string stage;    // "Copying the game files"
   double fraction = 0;  // of the whole operation, 0..1
   std::string message;  // the current file, for a second line
+  // Where it comes from now, when that changes during the work: the work's line under its title from "From " on
+  // ("From the Internet Archive  ·  625 MB"; a download left for the next source, 2026-11-29). "": as it was.
+  std::string from;
 };
 using ProgressFn = std::function<bool(const Progress&)>;  // false cancels
 

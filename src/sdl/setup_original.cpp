@@ -13,6 +13,7 @@
 #include "rekit/settings.h"
 #include "rekit/sign.h"
 #include "rekit/slow_watch.h"
+#include "setup_ops.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -270,10 +271,19 @@ InstallResult fetch_original(const std::vector<OriginalSource>& sources, const s
     // started from its first byte (another file: its own bytes, size and SHA-256), the part of this one removed.
     SlowWatch watch(slow_rule(), s.size, n + 1 == sources.size());
     const uint64_t started = SDL_GetTicks();
+    // The bytes watched are the part's own on disk (fetch_url writes <file>.part), not the fraction of a size: a
+    // source whose size is not known is still seen to arrive.
+    const std::string part = file.string() + ".part";
+    const auto arrived_bytes = [&part] {
+      std::error_code e;
+      const uintmax_t got = fs::file_size(part, e);
+      return e ? uint64_t{0} : static_cast<uint64_t>(got);
+    };
+    // The work's line under its title: where this source's bytes come from (after a switch, the next one's).
+    const std::string from_words = (s.note.empty() ? std::string("From the game's catalog") : "From " + s.note) + "  \xC2\xB7  " + detail::megabytes(s.size);
     const auto bar = [&](double f) {
-      if (!progress({"Getting the original game files", from + span * 0.9 * f, s.name})) return false;
-      if (watch.sample(static_cast<int64_t>(SDL_GetTicks() - started), static_cast<uint64_t>(f * static_cast<double>(s.size))))
-        return switched = true, false;
+      if (!progress({"Getting the original game files", from + span * 0.9 * f, s.name, from_words})) return false;
+      if (watch.sample(static_cast<int64_t>(SDL_GetTicks() - started), arrived_bytes())) return switched = true, false;
       return true;
     };
     if (!fetch_url(s.url, file.string(), s.size, 0, allow_file, bar, &bad, &cancelled)) {
@@ -288,7 +298,7 @@ InstallResult fetch_original(const std::vector<OriginalSource>& sources, const s
       arrived = false;
     } else if (const uint64_t got = static_cast<uint64_t>(fs::file_size(file, ec)); ec || got != s.size) {
       bad = "it is " + std::to_string(ec ? 0 : got) + " bytes, not " + std::to_string(s.size);
-    } else if (!progress({"Checking the original game files", from + span * 0.95, s.name})) {
+    } else if (!progress({"Checking the original game files", from + span * 0.95, s.name, from_words})) {
       return fs::remove(file, ec), r.cancelled = true, r.summary = "The download was canceled.", r;
     } else if (sha256_path_hex(file) != s.sha256) {
       bad = "it does not match its SHA-256";

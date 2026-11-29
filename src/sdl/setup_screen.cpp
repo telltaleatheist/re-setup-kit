@@ -471,6 +471,10 @@ void Screen::draw_progress(int x, int y, int w, bool small) {
   if (work_) {
     std::lock_guard<std::mutex> g(work_->m);
     p = work_->progress, title = work_->title, sub = work_->sub;
+    if (!p.from.empty()) {  // where the bytes come from now (a download left for the next source): from "From " on
+      const size_t at = sub.find("From ");
+      sub = (at == std::string::npos ? std::string() : sub.substr(0, at)) + p.from;
+    }
   } else if (screen_ == kAsking) {
     title = "GETTING THE ORIGINAL GAME FILES", sub = "Asking the game's catalog...";
   } else if (screen_ == kNeedAsk) {
