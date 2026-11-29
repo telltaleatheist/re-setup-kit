@@ -940,6 +940,7 @@ TEST(setup_original_download_resumes_after_a_dropped_connection) {
       }
     });
     const std::string to = tmp(std::string("resume-") + (ranges ? "ranges" : "whole") + ".bin");
+    fs::create_directories(fs::path(to).parent_path());  // its own folder: also when it runs alone (REKIT_TEST)
     fs::remove(to);
     Env env;
     env.set("REKIT_LOCAL_HTTP", "1");
