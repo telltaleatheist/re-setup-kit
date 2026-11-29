@@ -210,7 +210,10 @@ TEST(update_menu_live_values_follow_the_check_rules) {
     {
       GameMenu m(host.hooks(w, user), {});
       if (open) m.show();
-      for (int i = 0; i < 80 && !fs::exists(user / "setup-kit-live.json"); ++i) SDL_Delay(25);  // a file:// world: well under 2 s
+      // A file:// world: well under 2 s, but a cold first read on Windows took longer (2026-11-28); a read expected is
+      // waited for up to 10 s, one not expected 2 s.
+      const int tries = (!launcher && checks) || open ? 400 : 80;
+      for (int i = 0; i < tries && !fs::exists(user / "setup-kit-live.json"); ++i) SDL_Delay(25);
     }
     env.set("RE_LAUNCHER", nullptr);
     const std::string live = update_world::read(user / "setup-kit-live.json");
