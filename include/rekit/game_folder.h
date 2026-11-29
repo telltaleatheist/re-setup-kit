@@ -23,16 +23,29 @@ std::string game_folder_in(const std::string& picked, const std::string& key, co
 // game's, is refused (false, `error` in plain words) and nothing is written.
 bool claim_game_folder(const std::string& dir, const std::string& key, std::string* error);
 
+// The entry directly in `dir` that is the program's own package: the .app that holds `program` (a Mac app, from any
+// path inside it), the AppImage file `appimage` names, or `program` itself when it sits directly in `dir`. "" when
+// the program is not in `dir`. Only that one, by its path: some other app in the folder is never the package's.
+std::string own_package_entry(const std::string& dir, const std::string& program, const std::string& appimage = "");
+
+// The first entry directly in `dir` that is none of: `own` (own_package_entry's), what `stay` lists, the kit's own
+// files (its two marks, rebuild-game.txt, rekit-*.txt, .DS_Store). "" when there is none; `unreadable` true when the
+// folder can't be read through. game_location and mark_game_folder judge a folder without a package record by it,
+// so the two never disagree.
+std::string first_stranger(const std::string& dir, const std::string& own, const std::vector<std::string>& stay, bool* unreadable);
+
 // A folder that already holds the game's program, judged the game's by what it holds (game_location: a package's
 // own folder), given the game's mark: true when it carries this game's mark already or it was written. The folder
 // is judged here, never on the caller's word: with a rebuild-files.sha256, only the files it names, what `stay` lists
-// and the kit's own (foreign_files); without one, only what `stay` lists and the kit's own. Refused (false, `error`):
+// and the kit's own (foreign_files); without one, only the running program's own package (own_package_entry: the
+// dmg's app, the AppImage), what `stay` lists and the kit's own (first_stranger). `program` stands for the running
+// program in checks ("": self_path(), with $APPIMAGE). Refused (false, `error`):
 // a missing folder, a drive's top, a home folder or its Desktop, Documents or Downloads, another game's mark, a
 // stranger file or a part that can't be read. The mark only says which game's folder this is: nothing is ever deleted
 // on its word (DESIGN.md, The mark).
 bool mark_game_folder(const std::string& dir, const std::string& key,
                       const std::vector<std::string>& stay = {"install", "music", "video", "rebuild-game-folder.txt", "rebuild-games.txt"},
-                      std::string* error = nullptr);
+                      std::string* error = nullptr, const std::string& program = "");
 
 // Where a game's music and converted movies go: the folder above its install when that folder carries a game's
 // mark (a picked game folder), else the user folder.

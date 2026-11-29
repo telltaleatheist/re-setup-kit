@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "rekit/program_record.h"
 #include "rekit/update.h"
 
 namespace fs = std::filesystem;
@@ -92,7 +93,36 @@ bool kit_file(const std::string& n) {
 
 }  // namespace
 
-bool mark_game_folder(const std::string& dir, const std::string& key, const std::vector<std::string>& stay, std::string* error) {
+std::string own_package_entry(const std::string& dir, const std::string& program, const std::string& appimage) {
+  std::error_code ec;
+  const fs::path d = fs::path(dir).lexically_normal();
+  const auto directly_in = [&](const fs::path& p) {
+    if (p.empty() || !p.has_parent_path() || dir.empty()) return false;
+    const fs::path parent = p.parent_path();
+    if (fs::exists(parent, ec) && fs::exists(d, ec)) return fs::equivalent(parent, d, ec);
+    return parent.lexically_normal() == d;
+  };
+  if (!appimage.empty() && directly_in(fs::path(appimage))) return fs::path(appimage).filename().string();
+  if (program.empty()) return "";
+  for (fs::path up = fs::path(program); up.has_parent_path() && up != up.parent_path(); up = up.parent_path())
+    if (up.extension() == ".app") return directly_in(up) ? up.filename().string() : "";  // the innermost app only
+  return directly_in(fs::path(program)) ? fs::path(program).filename().string() : "";
+}
+
+std::string first_stranger(const std::string& dir, const std::string& own, const std::vector<std::string>& stay, bool* unreadable) {
+  std::error_code ec;
+  if (unreadable) *unreadable = false;
+  for (auto it = fs::directory_iterator(fs::path(dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    const std::string n = it->path().filename().string();
+    if ((!own.empty() && n == own) || kit_file(n) || std::find(stay.begin(), stay.end(), n) != stay.end()) continue;
+    return n;
+  }
+  if (ec && unreadable) *unreadable = true;
+  return "";
+}
+
+bool mark_game_folder(const std::string& dir, const std::string& key, const std::vector<std::string>& stay, std::string* error,
+                      const std::string& program) {
   std::string ignored;
   std::string& why = error ? *error : ignored;
   std::error_code ec;
@@ -104,13 +134,14 @@ bool mark_game_folder(const std::string& dir, const std::string& key, const std:
   bool no_manifest = false, unseen = false;
   const std::vector<std::string> other = foreign_files(dir, stay, 1, &no_manifest, &unseen);
   if (unseen) return why = "part of " + dir + " can't be read", false;
-  if (no_manifest) {  // no record of the package's files: only what stays with a game, and the kit's own
-    for (auto it = fs::directory_iterator(d, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-      const std::string n = it->path().filename().string();
-      if (!kit_file(n) && std::find(stay.begin(), stay.end(), n) == stay.end())
-        return why = dir + " holds files that are not the game's (" + n + ")", false;
-    }
-    if (ec) return why = "part of " + dir + " can't be read", false;
+  if (no_manifest) {  // no record of the package's files: the running program's own package, what stays, the kit's own
+    const char* appimage = std::getenv("APPIMAGE");
+    const std::string own = own_package_entry(dir, program.empty() ? self_path() : program,
+                                              program.empty() && appimage ? appimage : "");
+    bool unreadable = false;
+    const std::string n = first_stranger(dir, own, stay, &unreadable);
+    if (unreadable) return why = "part of " + dir + " can't be read", false;
+    if (!n.empty()) return why = dir + " holds files that are not the game's (" + n + ")", false;
   } else if (!other.empty()) {
     return why = dir + " holds files that are not the game's (" + other.front() + ")", false;
   }

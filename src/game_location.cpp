@@ -33,18 +33,12 @@ GameLocation in(const std::string& folder, const std::string& why) {
 }
 
 // A Mac app's folder holds only the app and what stays with a game (install/, the marks, the kit's files): the
-// dmg's <Game> folder wherever it was dragged, never Downloads or the Desktop.
-bool holds_only_the_app(const fs::path& holder, const fs::path& app, const std::vector<std::string>& stay) {
-  std::error_code ec;
-  for (auto it = fs::directory_iterator(holder, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-    const std::string n = it->path().filename().string();
-    if (it->path().filename() == app.filename() || n == ".DS_Store" || n == kGameFolderMark || n == kGamesFolderMark ||
-        n == "rebuild-game.txt" || (n.rfind("rekit-", 0) == 0 && it->path().extension() == ".txt") ||
-        std::find(stay.begin(), stay.end(), n) != stay.end())
-      continue;
-    return false;
-  }
-  return !ec;
+// dmg's <Game> folder wherever it was dragged, never Downloads or the Desktop. The same judge as mark_game_folder's
+// (first_stranger), with the app as the package's own (own_package_entry).
+bool holds_only_the_app(const fs::path& holder, const std::string& program, const std::vector<std::string>& stay) {
+  const std::string own = own_package_entry(holder.string(), program);
+  bool unreadable = false;
+  return !own.empty() && first_stranger(holder.string(), own, stay, &unreadable).empty() && !unreadable;
 }
 
 GameLocation fallback(const std::string& why) {
@@ -106,7 +100,7 @@ GameLocation game_location(const std::string& program, const std::string& key, c
         l.move_mac_app = !l.folder.empty();
         return l;
       }
-      if (p.extension() == ".app" && holds_only_the_app(holder, p, stay)) return in(holder.string(), "the app's own folder");
+      if (p.extension() == ".app" && holds_only_the_app(holder, program, stay)) return in(holder.string(), "the app's own folder");
       return fallback("the app's folder (" + holder.string() + ") holds other files");
     }
     default:

@@ -139,6 +139,42 @@ TEST(game_folder_mark_a_package_folder) {
   EXPECT(read(pkg / rekit::kGameFolderMark) == words);
 }
 
+// The dmg's folder (no record of its own): the running program's app and install/. Only that app, by path: the same
+// folder holding another app is refused, and an app that isn't the running program's is never the package.
+TEST(game_folder_mark_the_running_apps_folder) {
+  std::string error;
+  const fs::path dmg = folder("mark-dmg/Demo Game");
+  const fs::path program = dmg / "Demo Game.app" / "Contents" / "MacOS" / "demo";
+  put(program, "program"), put(dmg / "Demo Game.app" / "Contents" / "Info.plist", "x"), put(dmg / "install" / "GAME.DAT", "x");
+  EXPECT(rekit::own_package_entry(dmg.string(), program.string()) == "Demo Game.app");
+  EXPECT(rekit::mark_game_folder(dmg.string(), "demo", {"install"}, &error, program.string()) && error.empty());
+  EXPECT(read(dmg / rekit::kGameFolderMark).find("\ngame=demo\n") != std::string::npos);
+
+  const fs::path two = folder("mark-dmg/two/Demo Game");  // the same, beside another app
+  const fs::path program2 = two / "Demo Game.app" / "Contents" / "MacOS" / "demo";
+  put(program2, "program"), put(two / "install" / "GAME.DAT", "x"), put(two / "Other.app" / "Contents" / "MacOS" / "other", "x");
+  error.clear();
+  EXPECT(!rekit::mark_game_folder(two.string(), "demo", {"install"}, &error, program2.string()) &&
+         error.find("Other.app") != std::string::npos && !fs::exists(two / rekit::kGameFolderMark));
+
+  const fs::path elsewhere = folder("mark-dmg/elsewhere");  // an app here, but the program runs from another place
+  put(elsewhere / "Demo Game.app" / "Contents" / "MacOS" / "demo", "x"), put(elsewhere / "install" / "GAME.DAT", "x");
+  EXPECT(rekit::own_package_entry(elsewhere.string(), program.string()).empty());
+  error.clear();
+  EXPECT(!rekit::mark_game_folder(elsewhere.string(), "demo", {"install"}, &error, program.string()) &&
+         error.find("Demo Game.app") != std::string::npos);
+
+  // An AppImage's file beside install/, and a program directly in its folder, are the package's own as well.
+  const fs::path ai = folder("mark-dmg/BattleTech/Demo Game");
+  put(ai / "Demo-x86_64.AppImage", "x"), put(ai / "install" / "GAME.DAT", "x");
+  EXPECT(rekit::own_package_entry(ai.string(), "/tmp/.mount_x/usr/bin/demo", (ai / "Demo-x86_64.AppImage").string()) == "Demo-x86_64.AppImage");
+  EXPECT(rekit::own_package_entry(ai.string(), (ai / "demo").string()) == "demo");
+  EXPECT(rekit::own_package_entry(ai.string(), (ai / "sub" / "demo").string()).empty());
+  bool unreadable = true;
+  EXPECT(rekit::first_stranger(ai.string(), "Demo-x86_64.AppImage", {"install"}, &unreadable).empty() && !unreadable);
+  EXPECT(rekit::first_stranger(ai.string(), "", {"install"}, &unreadable) == "Demo-x86_64.AppImage");
+}
+
 // Break tests: nothing is marked that isn't plainly the game's.
 TEST(game_folder_mark_refuses_what_is_not_ours) {
   std::string error;
