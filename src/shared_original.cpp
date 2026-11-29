@@ -1,4 +1,5 @@
 #include "rekit/shared_original.h"
+#include "rekit/files.h"
 
 #include <algorithm>
 #include <cctype>
@@ -252,10 +253,15 @@ SharedCopy copy_shared_original(const std::vector<SourceFiles>& lists, const std
   ex.push_back(out);
   const std::vector<std::string> from = shared_original_candidates(key, shas, ex, extra_roots);
   if (from.empty()) return r;
-  const fs::path to(out), part(out + ".part");
+  const fs::path to(out);
   std::error_code ec;
-  // A try killed after its rename and before its mark came out: ours, made again.
-  if (real_dir(to) && fs::is_regular_file(fs::symlink_status(to / kSharedCopyMark, ec))) fs::remove_all(to, ec);
+  // A try killed after its put in place and before its mark came out: ours, made again. Emptied, never removed: an
+  // all-users Setup's install\ keeps its rights (rekit/files.h, A folder filled in place).
+  if (real_dir(to) && fs::is_regular_file(fs::symlink_status(to / kSharedCopyMark, ec)))
+    for (const auto& e : std::vector<fs::directory_entry>(fs::directory_iterator(to, ec), fs::directory_iterator()))
+      fs::remove_all(e.path(), ec);
+  // Put together inside an install folder that is there (a Setup's), else beside it; nothing beside one that is.
+  const fs::path part = real_dir(to) ? fs::path(stage_folder(out)) : fs::path(out + ".part");
   if (is_link(to) || (fs::exists(to, ec) && (!real_dir(to) || !fs::is_empty(to, ec))))
     return r.why = "the install folder already holds files", r;
   std::vector<std::string> reasons;
@@ -283,9 +289,8 @@ SharedCopy copy_shared_original(const std::vector<SourceFiles>& lists, const std
     // The mark stays until the rename is done: a kill at any point leaves a folder the next try knows as its own.
     if (ok && accept && !accept(part.string(), &why)) ok = false, fs::remove_all(part, ec);
     if (ok) {
-      if (fs::exists(to, ec)) fs::remove(to, ec);  // empty, checked above
-      fs::rename(part, to, ec);
-      if (ec) ok = false, why = "the copied files could not be put in place", fs::remove_all(part, ec);
+      if (!put_in_folder(part.string(), to.string(), kSharedCopyMark, ec))  // `to` is empty or missing, checked above
+        ok = false, why = "the copied files could not be put in place", fs::remove_all(part, ec);
       else fs::remove(to / kSharedCopyMark, ec);
     } else {
       fs::remove_all(part, ec);

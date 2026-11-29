@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <vector>
 #include <filesystem>
+#include <fstream>
 
 #include "narrow.h"
 #include "rekit/hash.h"
@@ -74,6 +75,144 @@ bool swap_in_folder(const std::string& tmp, const std::string& out, const std::s
   }
   fs::remove_all(old, e2);
   return true;
+}
+
+namespace {
+bool fill_name(const fs::path& name) {
+  const std::string n = name.string();
+  return n == kFillStage || n == kFillOld || n == kFillMark || n == kFillLock;
+}
+
+bool write_phase(const fs::path& out, const char* phase) {
+  std::ofstream f(out / kFillMark, std::ios::trunc);
+  f << "A new copy being put in place here (re-setup-kit); removed when it is done.\nphase=" << phase << "\n";
+  f.close();
+  return static_cast<bool>(f);
+}
+
+std::string read_phase(const fs::path& out) {
+  std::ifstream f(out / kFillMark);
+  std::string line, phase;
+  while (std::getline(f, line))
+    if (line.rfind("phase=", 0) == 0) phase = line.substr(6);
+  while (!phase.empty() && (phase.back() == '\r' || phase.back() == ' ')) phase.pop_back();
+  return phase;
+}
+
+// Every entry of `from` but the kit's names renamed into `to` (made here); the names moved into `moved`.
+bool move_entries(const fs::path& from, const fs::path& to, std::vector<fs::path>* moved, std::error_code& ec) {
+  fs::create_directories(to, ec);
+  if (ec) return false;
+  std::vector<fs::path> names;
+  for (auto it = fs::directory_iterator(from, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    if (!fill_name(it->path().filename())) names.push_back(it->path().filename());
+  if (ec) return false;
+  for (const fs::path& n : names) {
+    std::error_code e;
+    if (fs::exists(fs::symlink_status(to / n, e))) fs::remove_all(to / n, e);  // a stopped run's half: the newer wins
+    fs::rename(from / n, to / n, ec);
+    if (ec) return false;
+    if (moved) moved->push_back(n);
+  }
+  return true;
+}
+
+// Up from phase=up: the stage's entries into `out`, then the old and the stage removed, the mark last.
+bool fill_up(const fs::path& out, std::error_code& ec) {
+  const fs::path stage = out / kFillStage, old = out / kFillOld;
+  std::error_code e;
+  if (fs::is_directory(stage, e) && !move_entries(stage, out, nullptr, ec)) return false;
+  fs::remove_all(old, e);
+  fs::remove_all(stage, e);
+  fs::remove(out / kFillMark, ec);
+  return !ec;
+}
+}  // namespace
+
+bool filling(const std::string& out) {
+  std::error_code ec;
+  return fs::is_regular_file(fs::path(out) / kFillMark, ec);
+}
+
+bool finish_fill(const std::string& out) {
+  if (!filling(out)) return false;
+  const fs::path o(out);
+  std::error_code ec;
+  if (read_phase(o) == "up") {
+    fill_up(o, ec);
+    return true;
+  }
+  // phase=clear (or a mark cut short): the old copy's entries go on into .rekit-old, then up as above. The stage was
+  // whole when the mark was written, so the copy put in is the new one either way.
+  if (!fs::is_directory(o / kFillStage, ec)) {  // no new copy to put in: the old one back
+    move_entries(o / kFillOld, o, nullptr, ec);
+    fs::remove_all(o / kFillOld, ec);
+    fs::remove(o / kFillMark, ec);
+    return true;
+  }
+  if (move_entries(o, o / kFillOld, nullptr, ec) && write_phase(o, "up")) fill_up(o, ec);
+  return true;
+}
+
+std::string stage_folder(const std::string& out) {
+  const fs::path o(out);
+  std::error_code ec;
+  if (!fs::is_directory(o, ec) || fs::is_symlink(fs::symlink_status(o, ec))) return out + ".new";
+  finish_fill(out);
+  if (!filling(out)) {  // a stage or old folder with no mark: a run stopped while staging, the copy here is whole
+    fs::remove_all(o / kFillStage, ec);
+    fs::remove_all(o / kFillOld, ec);
+  }
+  return (o / kFillStage).string();
+}
+
+std::string fill_lock(const std::string& out) {
+  std::error_code ec;
+  return fs::is_directory(out, ec) ? (fs::path(out) / kFillLock).string() : out + ".lock";
+}
+
+bool put_in_folder(const std::string& stage, const std::string& out, const std::string& marker, std::error_code& ec) {
+  const fs::path o(out), s(stage);
+  std::error_code e;
+  if (s.lexically_normal() != (o / kFillStage).lexically_normal()) return swap_in_folder(stage, out, marker, ec);
+  if (!fs::is_directory(s, e)) {
+    ec = std::make_error_code(std::errc::no_such_file_or_directory);
+    return false;
+  }
+  if (!fs::exists(o / marker, e)) {  // only our own copy is replaced, or a folder holding nothing but the kit's names
+    for (auto it = fs::directory_iterator(o, e); !e && it != fs::directory_iterator(); it.increment(e))
+      if (!fill_name(it->path().filename())) {
+        ec = std::make_error_code(std::errc::directory_not_empty);
+        return false;
+      }
+  }
+  fs::remove_all(o / kFillOld, e);
+  if (!write_phase(o, "clear")) {
+    ec = std::make_error_code(std::errc::permission_denied);
+    fs::remove(o / kFillMark, e);
+    return false;
+  }
+  std::vector<fs::path> cleared, up;
+  auto back = [&] {  // every move undone: the new entries back to the stage, the old back to `out`
+    std::error_code b;
+    for (const fs::path& n : up) fs::rename(o / n, s / n, b);
+    for (const fs::path& n : cleared) fs::rename(o / kFillOld / n, o / n, b);
+    fs::remove_all(o / kFillOld, b);
+    fs::remove(o / kFillMark, b);
+    return false;
+  };
+  if (!move_entries(o, o / kFillOld, &cleared, ec)) return back();
+  // phase=up before the first new entry goes up: a stop from here on is finished forward (finish_fill), never
+  // taken for the clearing (which would move the new entries already up into the old).
+  if (!write_phase(o, "up")) {
+    ec = std::make_error_code(std::errc::permission_denied);
+    return back();
+  }
+  if (!move_entries(s, o, &up, ec)) return back();
+  fs::remove_all(o / kFillOld, e);
+  fs::remove_all(s, e);
+  fs::remove(o / kFillMark, ec);
+  return !ec;
 }
 
 bool left_out(const std::vector<LeaveOut>& list, const std::string& name, const std::function<std::string()>& sha256) {

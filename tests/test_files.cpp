@@ -56,6 +56,113 @@ TEST(files_swap_replaces_only_our_own_folder) {
   EXPECT(ec == std::errc::directory_not_empty && fs::exists(t / "theirs" / "photo.jpg") && fs::exists(t / "new3"));
 }
 
+// A folder filled in place (an all-users Setup's install\): staged inside it, the folder itself kept (its rights here:
+// its mode, as a Setup's users-modify ACL on Windows), nothing written beside it (its parent read-only).
+TEST(files_fill_puts_a_new_copy_inside_the_folder_and_keeps_it) {
+  const fs::path t = fs::path(REKIT_TEST_TMP) / "fill", out = t / "app" / "install";
+  auto put = [](const fs::path& p, const char* text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p) << text;
+  };
+  auto read = [](const fs::path& p) {
+    std::ifstream in(p);
+    std::string got;
+    std::getline(in, got);
+    return got;
+  };
+  std::error_code ec;
+  fs::remove_all(t, ec);
+  // Missing: the stage beside, the swap as before.
+  fs::create_directories(t / "app");
+  EXPECT(rekit::stage_folder(out.string()) == out.string() + ".new");
+  put(out.string() + ".new/game.dat", "one");
+  EXPECT(rekit::put_in_folder(out.string() + ".new", out.string(), "ours.txt", ec) && read(out / "game.dat") == "one");
+  EXPECT(rekit::fill_lock(out.string()) == (out / rekit::kFillLock).string());
+  // There, holding our older copy: filled inside it.
+  put(out / "ours.txt", "marker");
+  put(out / "old" / "gone.dat", "old");
+  fs::permissions(out, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec);  // 0750: the folder's own
+  const std::string stage = rekit::stage_folder(out.string());
+  EXPECT(stage == (out / rekit::kFillStage).string());
+  put(fs::path(stage) / "game.dat", "two");
+  put(fs::path(stage) / "zbd" / "reader.zbd", "z");
+  put(fs::path(stage) / "ours.txt", "marker");
+  put(out / rekit::kFillLock, "held");  // a caller's lock: never moved
+#if !defined(_WIN32)
+  fs::permissions(t / "app", fs::perms::owner_read | fs::perms::owner_exec);  // the parent: nothing may be made there
+#endif
+  EXPECT(rekit::put_in_folder(stage, out.string(), "ours.txt", ec));
+#if !defined(_WIN32)
+  fs::permissions(t / "app", fs::perms::owner_all);
+#endif
+  EXPECT(read(out / "game.dat") == "two" && read(out / "zbd" / "reader.zbd") == "z" && !fs::exists(out / "old"));
+  EXPECT(!fs::exists(out / rekit::kFillStage) && !fs::exists(out / rekit::kFillOld) && !fs::exists(out / rekit::kFillMark));
+  EXPECT(read(out / rekit::kFillLock) == "held" && !rekit::filling(out.string()));
+#if !defined(_WIN32)  // the folder kept: its mode (Windows has only the read-only bit here; its ACL is the PC check)
+  EXPECT((fs::status(out).permissions() & fs::perms::all) == (fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec));
+#endif
+  EXPECT(!fs::exists(out.string() + ".new") && !fs::exists(out.string() + ".old"));
+  fs::remove(out / rekit::kFillLock, ec);
+  // Someone else's folder: refused, nothing moved, the stage left for the caller.
+  const fs::path theirs = t / "theirs";
+  put(theirs / "photo.jpg", "keep me");
+  const std::string s2 = rekit::stage_folder(theirs.string());
+  put(fs::path(s2) / "game.dat", "three");
+  EXPECT(!rekit::put_in_folder(s2, theirs.string(), "ours.txt", ec) && ec == std::errc::directory_not_empty);
+  EXPECT(read(theirs / "photo.jpg") == "keep me" && fs::exists(fs::path(s2) / "game.dat"));
+  // An empty folder (a Setup's, just made): filled.
+  const fs::path empty = t / "empty";
+  fs::create_directories(empty);
+  const std::string s3 = rekit::stage_folder(empty.string());
+  put(fs::path(s3) / "game.dat", "four");
+  EXPECT(rekit::put_in_folder(s3, empty.string(), "ours.txt", ec) && read(empty / "game.dat") == "four");
+}
+
+// A run stopped part way: while staging (no mark: the copy there is whole, the stage cleared), and after its mark in
+// either phase (finished forward: the stage was whole when the mark was written).
+TEST(files_fill_stopped_part_way_is_cleared_or_finished) {
+  const fs::path t = fs::path(REKIT_TEST_TMP) / "fill_stop", out = t / "install";
+  auto put = [](const fs::path& p, const char* text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p) << text;
+  };
+  auto read = [](const fs::path& p) {
+    std::ifstream in(p);
+    std::string got;
+    std::getline(in, got);
+    return got;
+  };
+  auto mark = [&](const char* phase) { put(out / rekit::kFillMark, (std::string("x\nphase=") + phase).c_str()); };
+  std::error_code ec;
+  fs::remove_all(t, ec);
+  // Stopped while staging: the old copy whole, the half stage cleared by the next stage_folder.
+  put(out / "ours.txt", "marker"), put(out / "game.dat", "old");
+  put(out / rekit::kFillStage / "game.dat", "half");
+  EXPECT(!rekit::filling(out.string()) && !rekit::finish_fill(out.string()));
+  EXPECT(rekit::stage_folder(out.string()) == (out / rekit::kFillStage).string() && !fs::exists(out / rekit::kFillStage));
+  EXPECT(read(out / "game.dat") == "old");
+  // Stopped while clearing (phase=clear): one old entry moved aside, one not; the stage whole.
+  fs::remove_all(out, ec);
+  put(out / "ours.txt", "marker"), put(out / rekit::kFillOld / "game.dat", "old"), put(out / "extra.dat", "old");
+  put(out / rekit::kFillStage / "game.dat", "new"), put(out / rekit::kFillStage / "ours.txt", "marker");
+  mark("clear");
+  EXPECT(rekit::filling(out.string()) && rekit::finish_fill(out.string()) && !rekit::filling(out.string()));
+  EXPECT(read(out / "game.dat") == "new" && !fs::exists(out / "extra.dat") && read(out / "ours.txt") == "marker");
+  EXPECT(!fs::exists(out / rekit::kFillStage) && !fs::exists(out / rekit::kFillOld));
+  // Stopped while putting up (phase=up): one new entry up, one still in the stage, the old aside.
+  fs::remove_all(out, ec);
+  put(out / "game.dat", "new"), put(out / rekit::kFillOld / "game.dat", "old"), put(out / rekit::kFillOld / "ours.txt", "marker");
+  put(out / rekit::kFillStage / "ours.txt", "marker"), put(out / rekit::kFillStage / "zbd" / "reader.zbd", "z");
+  mark("up");
+  EXPECT(rekit::finish_fill(out.string()) && !rekit::filling(out.string()));
+  EXPECT(read(out / "game.dat") == "new" && read(out / "zbd" / "reader.zbd") == "z" && read(out / "ours.txt") == "marker");
+  EXPECT(!fs::exists(out / rekit::kFillStage) && !fs::exists(out / rekit::kFillOld));
+  // And through stage_folder, as the next install's start finds it.
+  put(out / rekit::kFillStage / "late.dat", "late");
+  mark("up");
+  EXPECT(rekit::stage_folder(out.string()) == (out / rekit::kFillStage).string() && read(out / "late.dat") == "late" && !rekit::filling(out.string()));
+}
+
 TEST(files_copy_folder_copies_what_a_game_needs_and_leaves_nothing_on_failure) {
   namespace fs = std::filesystem;
   const std::string root = std::string(REKIT_TEST_TMP) + "/copy";

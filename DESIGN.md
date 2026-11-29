@@ -728,6 +728,16 @@ it, and each piece that builds these paths has a test with that name.
 - A game never loads code from `install/`. In an all-users install, `install/`
   can be written by every user: it is made with `[Dirs] Name:
   "{app}\install"; Permissions: users-modify`.
+- Only those folders (`install/`, and a game's `video/` and `music/`) can be
+  written there: `{app}` itself is the administrators'. So nothing is put
+  together beside them. A new copy of a folder that is there is staged inside
+  it (`stage_folder`: `<out>/.rekit-stage`) and put in place there
+  (`put_in_folder`): the old entries are moved aside into `.rekit-old`, the new
+  ones moved up, and `.rekit-filling.txt` holds the phase. The folder itself
+  is never renamed or removed, so its rights stay. A stop while staging leaves
+  the old copy whole, and the stale stage is cleared. A stop after the mark is
+  finished forward (`finish_fill`). The swap beside (`<out>.new`) stays for a
+  folder that isn't there yet (2026-11-29).
 
 ### `rekit::game_location(program, key, name, kind)`
 

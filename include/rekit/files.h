@@ -29,6 +29,36 @@ bool has_room(const std::string& dir, int64_t size, uint64_t* needed = nullptr, 
 // or is empty; anything else fails with directory_not_empty and is left as it was.
 bool swap_in_folder(const std::string& tmp, const std::string& out, const std::string& marker, std::error_code& ec);
 
+// A folder filled in place (2026-11-29): an all-users Setup makes install\ (and video\, music\) with rights for every
+// account, and only those folders; their parent ({app}) is the administrators'. So a new copy of an existing folder is
+// put together inside it and moved up there: the folder itself is never renamed or removed (its rights stay) and
+// nothing is written beside it. The kit's names inside a folder being filled, never a game's file:
+inline constexpr const char* kFillStage = ".rekit-stage";        // the new copy, put together here
+inline constexpr const char* kFillOld = ".rekit-old";            // the old copy's entries, while the new ones go in
+inline constexpr const char* kFillMark = ".rekit-filling.txt";   // a put in place under way, its phase inside
+inline constexpr const char* kFillLock = ".rekit-lock";          // a caller's lock, where fill_lock puts it
+
+// Where a new copy of `out` is put together before put_in_folder: `out`.new beside it when `out` is missing (the swap),
+// else `out`/.rekit-stage inside it. A put in place stopped part way (its mark) is finished first; a stage or old
+// folder left without a mark (a run stopped while staging: the copy in `out` is whole) is cleared. Not made here.
+std::string stage_folder(const std::string& out);
+
+// A caller's lock file for a fill of `out`: inside it when it is there (out/.rekit-lock), else `out`.lock.
+std::string fill_lock(const std::string& out);
+
+// The copy in `stage` (from stage_folder) put in `out`'s place. A stage beside `out` is swap_in_folder's. A stage
+// inside it: `out` must hold `marker` or nothing but the kit's names (else directory_not_empty and nothing changes);
+// the mark is written, `out`'s entries renamed into .rekit-old, the stage's renamed up, then the old, the stage and
+// the mark removed. On a failure before every new entry is up, all go back: the old copy as it was, false.
+bool put_in_folder(const std::string& stage, const std::string& out, const std::string& marker, std::error_code& ec);
+
+// A put in place of `out` stopped part way (the stage was whole when its mark was written) finished from its phase.
+// True when there was one, whether or not it could be finished (filling() says).
+bool finish_fill(const std::string& out);
+
+// `out` holds a put in place's mark: not a whole copy until finish_fill.
+bool filling(const std::string& out);
+
 // A folder's regular files copied into `to` (made here; a folder already there is refused), keeping their
 // relative paths: links, devices and anything that cannot be read as a file are skipped, as an installed game
 // never needs them. The free space is checked first. A failure or a cancel removes `to`, so nothing half-copied

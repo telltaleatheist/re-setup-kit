@@ -9,6 +9,7 @@
 
 #include "check.h"
 #include "rekit/family_root.h"
+#include "rekit/files.h"
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
@@ -225,6 +226,34 @@ TEST(shared_original_never_a_players_copy_or_a_link) {
   rekit::write_source_record((f.user / "install").string(), kZipSha, "MechWarrior_1989.zip", "", &why);
   for (const std::string& c2 : rekit::shared_original_candidates("mw1", {kZipSha}, {f.user.string() + "/install"}))
     EXPECT(!fs::equivalent(c2, own) && !fs::equivalent(c2, f.user / "install"));
+}
+
+// An all-users Setup's install\ (there and empty, its own rights, its parent the administrators'): filled in place,
+// the folder kept, nothing written beside it (rekit/files.h, A folder filled in place).
+TEST(shared_original_fills_a_setups_install_folder_in_place) {
+  Family f("shared_fill");
+  fs::create_directories(f.out);
+  fs::permissions(f.out, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec);
+#if !defined(_WIN32)
+  fs::permissions(f.out.parent_path(), fs::perms::owner_read | fs::perms::owner_exec);
+#endif
+  const rekit::SharedCopy r = f.copy();
+#if !defined(_WIN32)
+  fs::permissions(f.out.parent_path(), fs::perms::owner_all);
+#endif
+  EXPECT(r.ok && read(f.out / "BTECH.EXE") == "the program" && read(f.out / "DATA/MAP.DAT") == "a map");
+  EXPECT(!fs::exists(f.out / rekit::kSharedCopyMark) && !fs::exists(f.out / rekit::kFillStage) && !fs::exists(f.out.string() + ".part"));
+#if !defined(_WIN32)  // the folder kept: its mode (Windows has only the read-only bit here; its ACL is the PC check)
+  EXPECT((fs::status(f.out).permissions() & fs::perms::all) == (fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec));
+#endif
+  EXPECT(rekit::check_files(f.out.string(), {}, nullptr).ok());
+  // Killed after the put in place, before the mark came out: emptied (never removed) and made again.
+  put(f.out / rekit::kSharedCopyMark, "x");
+  const rekit::SharedCopy again = f.copy();
+  EXPECT(again.ok && !fs::exists(f.out / rekit::kSharedCopyMark) && read(f.out / "BTECH.EXE") == "the program");
+#if !defined(_WIN32)  // the folder kept: its mode (Windows has only the read-only bit here; its ACL is the PC check)
+  EXPECT((fs::status(f.out).permissions() & fs::perms::all) == (fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec));
+#endif
 }
 
 TEST(shared_original_the_part_folder) {
