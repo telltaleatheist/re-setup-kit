@@ -1,0 +1,1 @@
+@{ Name = 'MechWarrior 1 Rebuild'; Key = 'mw1r'; Exe = 'mw1r.exe'; AppId = '56BFB0C4-541E-42DD-909E-874C8EDA0D47'; Iss = 'tools/package/installer.iss'; Before = 'mw1r-v1.1.2'; BeforeBare = 'mw1r-v1.0.2' }
