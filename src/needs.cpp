@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "rekit/family_root.h"
+#include "rekit/files.h"
 #include "rekit/game_folder.h"
 #include "rekit/manifest.h"
 #include "rekit/shared_original.h"
@@ -129,6 +130,8 @@ NeedInstall install_need(const std::string& folder_name, const std::string& fold
     if (ec) return r.why = place + " could not be made", r;
   }
   const fs::path to = fs::path(place) / "install", part = fs::path(place) / "install.part";
+  // install\ there already (an all-users Setup's): a fill of it stopped part way finished, or its stage cleared, first.
+  if (fs::is_directory(fs::symlink_status(to, ec))) stage_folder(to.string());
   if (holds_files(to)) return r.busy = true, r.why = to.string() + " holds files already", r;
   // The claim: one mkdir. A killed try's (its mark, its process gone) is cleared first.
   if (fs::exists(fs::symlink_status(part, ec))) {
@@ -177,8 +180,19 @@ NeedInstall install_need(const std::string& folder_name, const std::string& fold
     fs::remove_all(part, ec);
     return r.busy = true, r.why = to.string() + " was filled by another setup meanwhile", r;
   }
-  if (fs::exists(to, ec)) fs::remove(to, ec);  // empty
-  fs::rename(inner, to, ec);
+  if (fs::is_directory(fs::symlink_status(to, ec))) {
+    // There and empty (an all-users Setup's install\, with rights for every account its parent lacks): filled in
+    // place (rekit/files.h), never removed and replaced, so the folder and its rights stay (2026-11-29).
+    const std::string stage = stage_folder(to.string());
+    fs::rename(inner, stage, ec);
+    if (!ec && !put_in_folder(stage, to.string(), kFilesManifest, ec) && !ec) ec = std::make_error_code(std::errc::io_error);
+    if (ec) {
+      std::error_code e;
+      fs::remove_all(stage, e);
+    }
+  } else {  // not there: the copy renamed in
+    fs::rename(inner, to, ec);
+  }
   if (ec) {
     fs::remove_all(part, ec);
     return r.busy = true, r.why = to.string() + " could not be put in place", r;

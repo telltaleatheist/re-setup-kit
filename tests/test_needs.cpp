@@ -8,13 +8,19 @@
 #include <vector>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <process.h>
+#include <windows.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
 #include "check.h"
 #include "rekit/family_root.h"
+#include "rekit/files.h"
 #include "rekit/game_folder.h"
 #include "rekit/game_location.h"
 #include "rekit/manifest.h"
@@ -37,6 +43,22 @@ std::string read(const fs::path& p) {
 bool same(const fs::path& a, const fs::path& b) {
   std::error_code ec;
   return fs::equivalent(a, b, ec) && !ec;
+}
+
+// A folder's identity (its volume and inode, or file ID): the same folder, not one of that name made again.
+std::string folder_id(const fs::path& p) {
+#if defined(_WIN32)
+  HANDLE h = CreateFileW(p.wstring().c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return "";
+  BY_HANDLE_FILE_INFORMATION i{};
+  const bool ok = GetFileInformationByHandle(h, &i) != 0;
+  CloseHandle(h);
+  return ok ? std::to_string(i.dwVolumeSerialNumber) + ":" + std::to_string(i.nFileIndexHigh) + ":" + std::to_string(i.nFileIndexLow) : "";
+#else
+  struct stat st;
+  return ::stat(p.c_str(), &st) == 0 ? std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) : "";
+#endif
 }
 
 struct ProcessEnv {
@@ -112,6 +134,30 @@ TEST(needs_install_into_that_games_family_folder) {
   // Filled already: busy, nothing written, never twice.
   const rekit::NeedInstall again = go();
   EXPECT(!again.ok && again.busy && fills == 1);
+}
+
+// That game's install\ there and empty (an all-users Setup's, with rights for every account; 2026-11-29): filled in
+// place, the folder itself kept (its identity and mode), a stage a stopped try left cleared first.
+TEST(needs_install_fills_an_existing_install_folder_in_place) {
+  Home h("needs_in_place");
+  const fs::path l = fs::path(rekit::default_family_root(false)) / "MechWarrior 3", to = l / "install";
+  std::string why;
+  EXPECT(rekit::claim_game_folder(l.string(), "mw3", &why));
+  fs::create_directories(to);
+  fs::permissions(to, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec);
+  put(to / rekit::kFillStage / "half.dat", "a stopped try's");  // no mark: the copy there (none) is whole
+  const std::string id = folder_id(to);
+  fills = 0;
+  const rekit::NeedInstall r = go();
+  EXPECT(r.ok && fills == 1 && same(r.install, to) && read(to / "zbd" / "reader.zbd") == "the files");
+  EXPECT(!id.empty() && folder_id(to) == id);
+#if !defined(_WIN32)  // its mode (Windows has only the read-only bit here; its ACL is the PC check)
+  EXPECT((fs::status(to).permissions() & fs::perms::all) == (fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec));
+#endif
+  EXPECT(!fs::exists(to / rekit::kFillStage) && !fs::exists(to / rekit::kFillOld) && !fs::exists(to / rekit::kFillMark));
+  EXPECT(!fs::exists(to / "half.dat") && !fs::exists(l / "install.part") && !fs::exists(l / "install.new"));
+  EXPECT(rekit::check_files(r.install, {}, nullptr).ok() && rekit::read_source_record(r.install) == kSha);
+  EXPECT(rekit::need_users(r.install) == std::vector<std::string>({"mw1"}));
 }
 
 TEST(needs_users_record) {
