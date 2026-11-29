@@ -37,8 +37,10 @@ A folder `D` is a **candidate** when all of these hold:
 1. it is not this install's folder (`{app}`, or the running program's own folder);
 2. it is not the `InstallLocation` of any of the game's AppIds in `HKCU` or `HKLM` (MW3 has two: shared and alone),
    so a registered copy is its own uninstaller's business;
-3. it holds proof that our Setup put it there: our folder mark (`rebuild-game-folder.txt` / the
-   `MarkFolder` mark) or Inno's `unins000.dat`. The record alone is not enough, because zips carry it too;
+3. it holds proof that a Setup put it there: Inno's own `unins000.dat` or `unins000.exe`. Neither the record nor our
+   mark is proof: a zip copy carries `rebuild-files.sha256`, and `mark_game_folder` writes `rebuild-game-folder.txt`
+   into a zip copy's folder at its first start (bt dev 3). Every orphan case keeps `unins000.*` (the moved default,
+   the scope change, the lost registry entry);
 4. it is a real folder, not a link or junction (never followed).
 
 From a candidate, only these are deleted:
@@ -60,7 +62,7 @@ Everything else stays: saves, cfg, mods, changed files, unknown files. The playe
   deletes a save or a cfg (they're never in the record). For MW3, PM and the Remake there's nothing beside the
   program to carry: every release kept them in the user folder (SDL's pref path, MW3 from before v1.0, the
   Remake from mw1-v1.0.0). bt dev 3 checks the MW1 Rebuild, Inception and Revenge histories for releases that kept
-  them beside the program.
+  them beside the program: none did (mw1r, chi and chr used the player folder from their first release; bt dev 3).
 
 - **Releases that wrote no record** (mw1r 1.0.0-1.0.2): a per-game list of known names, used only when
   `unins000.exe` is there, with no sums because none exist. The log says so ("by name: no record of sums").
@@ -120,9 +122,10 @@ restricted-token normal-user run), with the same expected results:
 | one file changed | it stays, said; the rest gone |
 | a save, a cfg, a mods folder added | they stay, said |
 | the player's saves or cfg in the old folder (a release that kept them beside the program) | the carry-over takes them first where the game has one; else they stay, said |
+| an original's DOS save in a marked `install/` (mw1r, chi) | it goes with `install/` in the settle step (`import_dos_saves`, `bring_dos_saves`) |
 | an orphan with a marked `install/` | `install/` moved by the game's settle step, the rest cleared |
 | a marked `install/` that settle couldn't take | it stays, said; the rest cleared |
-| record, no mark, no `unins000.dat` (a zip copy) | untouched |
+| record + mark, no `unins000.*` (a zip copy that has run) | untouched |
 | it is a registered `InstallLocation` | untouched |
 | it is this install's folder | untouched |
 | a link in it, or `D` itself a link/junction | link not followed; `D` untouched |
@@ -130,7 +133,7 @@ restricted-token normal-user run), with the same expected results:
 | read-only (all-users, standard user) | said, retried next start |
 | record-less mw1r 1.0.x with `unins000.exe` | known names gone, said "by name" |
 
-Breaks: sums ignored (a changed file goes); the Setup proof ignored (a zip copy cleared); the registry check
+Breaks: sums ignored (a changed file goes); the Setup proof ignored, or the mark taken as proof (a zip copy cleared); the registry check
 ignored (a registered copy cleared); links followed.
 
 ## 8. Order
