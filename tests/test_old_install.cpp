@@ -1,0 +1,319 @@
+// Old installs no uninstaller points to (rekit/old_install.h; docs/plan-old-installs.md section 7's table): each
+// fixture a folder built from a list, cleared or left by the rule. The registry is stood in for.
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+#include "check.h"
+#include "rekit/hash.h"
+#include "rekit/old_install.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+void put(const fs::path& p, const std::string& text) {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary) << text;
+}
+
+fs::path root(const char* name) {
+  const fs::path r = fs::path(REKIT_TEST_TMP) / "old-install" / name;
+  std::error_code ec;
+  fs::remove_all(r, ec);
+  fs::create_directories(r);
+  return r;
+}
+
+// An old Setup's folder: the game's files (`files`, each "path" with its text the path itself), their record, the mark
+// (game=<key>) and Inno's uninstaller files, as each is asked for.
+struct Old {
+  fs::path dir;
+  std::vector<std::string> files = {"mw1r.exe", "SDL3.dll", "data/ui/hub.json", "data/rules/units.json", "licenses/MIT.txt"};
+  bool record = true, mark = true, uninstaller = true;
+  std::string key = "mw1r";
+  std::vector<std::string> extra_lines;  // more record lines, as written
+  void make() const {
+    fs::create_directories(dir);
+    std::string text;
+    for (const std::string& f : files) {
+      put(dir / f, f);
+      text += rekit::sha256_hex(reinterpret_cast<const uint8_t*>(f.data()), f.size()) + "  " + f + "\n";
+    }
+    for (const std::string& l : extra_lines) text += l + "\n";
+    if (record) put(dir / "rebuild-files.sha256", text);
+    if (mark) put(dir / "rebuild-game-folder.txt", "# A game's folder\ngame=" + key + "\n");
+    if (uninstaller) put(dir / "unins000.exe", "inno"), put(dir / "unins000.dat", "inno");
+  }
+};
+
+rekit::OldInstallGame game_for(const std::vector<fs::path>& folders, std::vector<fs::path> registered = {}) {
+  rekit::OldInstallGame g;
+  g.key = "mw1r";
+  for (const fs::path& f : folders) g.folders.push_back(f.string());
+  g.registered = [registered] { return registered; };
+  return g;
+}
+
+bool has(const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); }
+
+std::vector<rekit::OldInstall> run(const rekit::OldInstallGame& g, const fs::path& own) {
+  std::vector<rekit::OldInstall> r = rekit::clear_old_installs(g, own.string());
+  for (const rekit::OldInstall& o : r) std::printf("  %s\n", rekit::old_install_log(o, "MechWarrior 1 Rebuild").c_str());
+  return r;
+}
+
+}  // namespace
+
+// Rows 1-3: every sum matching, the folder goes (log only); a changed file, a save, a cfg and a mods folder stay, said;
+// the rest of ours goes, and the record, the uninstaller and the mark with it.
+TEST(old_install_cleared_by_the_sums) {
+  const fs::path base = root("sums"), own = base / "new";
+  fs::create_directories(own);
+  Old clean{base / "clean"};
+  clean.make();
+  Old used{base / "used"};
+  used.make();
+  put(used.dir / "data/ui/hub.json", "the player's own edit");
+  put(used.dir / "GAME1.SAV", "a save"), put(used.dir / "MechWarrior.cfg", "cfg"), put(used.dir / "mods/big/x.dat", "mod");
+  const std::vector<rekit::OldInstall> r = run(game_for({clean.dir, used.dir}), own);
+  EXPECT(r.size() == 2);
+  if (r.size() != 2) return;
+  EXPECT(r[0].removed && !fs::exists(clean.dir) && !rekit::old_install_said(r[0]));
+  EXPECT(rekit::old_install_words(r[0], "MW1") == "The earlier MW1 folder " + clean.dir.string() + " was removed.");
+  EXPECT(!r[1].removed && rekit::old_install_said(r[1]));
+  EXPECT(r[1].kept == std::vector<std::string>({"GAME1.SAV", "MechWarrior.cfg", "data/ui/hub.json", "mods/"}));
+  for (const char* gone : {"mw1r.exe", "SDL3.dll", "data/rules", "licenses", "rebuild-files.sha256", "rebuild-game-folder.txt",
+                           "unins000.exe", "unins000.dat"})
+    EXPECT(!fs::exists(used.dir / gone));
+  EXPECT(fs::exists(used.dir / "mods/big/x.dat") && fs::exists(used.dir / "GAME1.SAV"));
+  EXPECT(rekit::old_install_words(r[1], "MW1") == "The earlier MW1 folder " + used.dir.string() +
+                                                       " was cleared; these files in it are yours and stayed: GAME1.SAV, "
+                                                       "MechWarrior.cfg, data/ui/hub.json, mods/.");
+  // Once cleared it is no candidate any more (no uninstaller): nothing said at the next start.
+  EXPECT(run(game_for({clean.dir, used.dir}), own).empty());
+}
+
+// Rows 4-6: what the game's settle step and carry-over didn't take stays: an install/ (never deleted here), a save
+// beside the program; more than five named as "and N more".
+TEST(old_install_never_takes_install_or_saves) {
+  const fs::path base = root("install"), own = base / "new";
+  fs::create_directories(own);
+  Old o{base / "old"};
+  o.make();
+  put(o.dir / "install/rebuild-game-folder.txt", "game=mw1r\n"), put(o.dir / "install/BTECH.EXE", "the original");
+  for (const char* s : {"A.GAM", "B.GAM", "C.GAM", "D.GAM", "E.GAM"}) put(o.dir / s, "save");
+  const std::vector<rekit::OldInstall> r = run(game_for({o.dir}), own);
+  EXPECT(r.size() == 1 && !r[0].removed && has(r[0].kept, "install/") && r[0].kept.size() == 6);
+  EXPECT(fs::exists(o.dir / "install/BTECH.EXE") && fs::exists(o.dir / "A.GAM") && !fs::exists(o.dir / "mw1r.exe"));
+  if (!r.empty()) EXPECT(rekit::old_install_words(r[0], "MW1").find("stayed: A.GAM, B.GAM, C.GAM, D.GAM, E.GAM, and 1 more.") != std::string::npos);
+  // The settle step took install/ first: the rest is cleared and the folder goes.
+  Old settled{base / "settled"};
+  settled.make();
+  const std::vector<rekit::OldInstall> s = run(game_for({settled.dir}), own);
+  EXPECT(s.size() == 1 && s[0].removed && !fs::exists(settled.dir));
+}
+
+// Rows 7-9: untouched: a zip copy that has run (record and mark, no unins000.*), a registered InstallLocation, this
+// install's folder (and one around it or inside it), another game's folder, a Setup's with nothing to go by.
+TEST(old_install_leaves_what_isnt_an_old_setup) {
+  const fs::path base = root("untouched"), own = base / "new";
+  Old zip{base / "zip"};
+  zip.uninstaller = false;
+  zip.make();
+  Old registered{base / "registered"};
+  registered.make();
+  Old self{own};
+  self.make();
+  Old around{base / "around"};
+  around.make();
+  const fs::path own_inside = around.dir / "nested";
+  Old other{base / "other"};
+  other.key = "chi";
+  other.make();
+  Old bare{base / "bare"};
+  bare.record = false;
+  bare.make();
+  rekit::OldInstallGame g = game_for({zip.dir, registered.dir, own, other.dir, bare.dir}, {registered.dir / "."});
+  EXPECT(run(g, own).empty());
+  EXPECT(run(game_for({around.dir}), own_inside).empty());
+  for (const Old* o : {&zip, &registered, &self, &around, &other, &bare})
+    EXPECT(fs::exists(o->dir / "mw1r.exe") && fs::exists(o->dir / "rebuild-game-folder.txt"));
+  // The same registered folder through the default reader's way of being given: a different spelling of one place.
+  rekit::OldInstallGame g2 = game_for({registered.dir}, {fs::path(registered.dir.string() + "/")});
+  EXPECT(run(g2, own).empty() && fs::exists(registered.dir / "mw1r.exe"));
+}
+
+// Rows 10-11: a link is never followed: one named by the record, one on the way to a record's file, the folder itself
+// a link; a record line leaving the folder is skipped and said in the log.
+TEST(old_install_follows_no_link_and_no_line_out) {
+  const fs::path base = root("links"), own = base / "new";
+  const fs::path outside = base / "outside";
+  put(outside / "mw1r.exe", "mw1r.exe"), put(outside / "data/rules/units.json", "data/rules/units.json");
+  Old o{base / "old"};
+  o.files = {"mw1r.exe", "SDL3.dll"};
+  o.extra_lines = {"0000000000000000000000000000000000000000000000000000000000000000  ../outside/mw1r.exe",
+                   "0000000000000000000000000000000000000000000000000000000000000000  /abs/x",
+                   "0000000000000000000000000000000000000000000000000000000000000000  C:/x",
+                   "0000000000000000000000000000000000000000000000000000000000000000  ..\\outside\\mw1r.exe",
+                   "not a line at all"};
+  o.make();
+  std::error_code ec;
+  // mw1r.exe's sum is the record's, but the folder holds a link to the outside copy in its place.
+  fs::remove(o.dir / "mw1r.exe");
+  fs::create_symlink(outside / "mw1r.exe", o.dir / "mw1r.exe", ec);
+  const bool links = !ec;
+  if (!links) std::printf("  no links on this system (%s): the link cases are not run\n", ec.message().c_str());
+  {
+    std::string text;
+    for (const std::string& f : {std::string("mw1r.exe"), std::string("SDL3.dll"), std::string("data/rules/units.json")})
+      text += rekit::sha256_hex(reinterpret_cast<const uint8_t*>(f.data()), f.size()) + "  " + f + "\n";
+    for (const std::string& l : o.extra_lines) text += l + "\n";
+    put(o.dir / "rebuild-files.sha256", text);
+  }
+  if (links) fs::create_directory_symlink(outside / "data", o.dir / "data", ec);
+  const std::vector<rekit::OldInstall> r = run(game_for({o.dir}), own);
+  EXPECT(r.size() == 1);
+  if (r.size() != 1) return;
+  EXPECT(fs::exists(outside / "mw1r.exe") && fs::exists(outside / "data/rules/units.json"));
+  EXPECT(has(r[0].skipped, "../outside/mw1r.exe: leaves the folder") && has(r[0].skipped, "/abs/x: leaves the folder") &&
+         has(r[0].skipped, "C:/x: leaves the folder") && has(r[0].skipped, "..\\outside\\mw1r.exe: leaves the folder") &&
+         has(r[0].skipped, "not a line at all: not a record line"));
+  EXPECT(!fs::exists(o.dir / "SDL3.dll"));
+  if (links) {
+    EXPECT(has(r[0].skipped, "mw1r.exe: a link, not followed") && has(r[0].skipped, "data/rules/units.json: a link, not followed"));
+    EXPECT(fs::is_symlink(fs::symlink_status(o.dir / "mw1r.exe")) && has(r[0].kept, "mw1r.exe") && has(r[0].kept, "data"));
+    // The folder itself a link to an old Setup's folder: not looked at.
+    Old real{base / "real"};
+    real.make();
+    fs::create_directory_symlink(real.dir, base / "alias", ec);
+    EXPECT(!ec && run(game_for({base / "alias"}), own).empty() && fs::exists(real.dir / "mw1r.exe"));
+  }
+}
+
+// Row 12: a folder this user can't write (all users, a standard user): nothing lost, said, tried again next start.
+TEST(old_install_unwritable_is_said_and_retried) {
+#if defined(_WIN32)
+  std::printf("  Windows: the run as a standard user is the Setup twins' (normal-user run); not here\n");
+#else
+  if (geteuid() == 0) {
+    std::printf("  root writes anywhere: not run\n");
+    return;
+  }
+  const fs::path base = root("locked"), own = base / "new";
+  Old o{base / "old"};
+  o.make();
+  chmod(o.dir.c_str(), 0555), chmod((o.dir / "data").c_str(), 0555), chmod((o.dir / "data/ui").c_str(), 0555);
+  std::vector<rekit::OldInstall> r = run(game_for({o.dir}), own);
+  EXPECT(r.size() == 1 && r[0].retry && rekit::old_install_said(r[0]) && !r[0].removed);
+  EXPECT(fs::exists(o.dir / "rebuild-files.sha256") && fs::exists(o.dir / "unins000.dat") && fs::exists(o.dir / "mw1r.exe"));
+  if (!r.empty())
+    EXPECT(rekit::old_install_words(r[0], "MW1") == "The earlier MW1 folder " + o.dir.string() +
+                                                        " can't be cleared without an administrator; it will be tried again at the next start.");
+  chmod(o.dir.c_str(), 0755), chmod((o.dir / "data").c_str(), 0755), chmod((o.dir / "data/ui").c_str(), 0755);
+  r = run(game_for({o.dir}), own);
+  EXPECT(r.size() == 1 && r[0].removed && !fs::exists(o.dir));
+#endif
+}
+
+// Row 13: a release that wrote no record (mw1r 1.0.0-1.0.2): its known names, by name, only beside its unins000.exe.
+TEST(old_install_by_name_without_a_record) {
+  const fs::path base = root("names"), own = base / "new";
+  Old o{base / "old"};
+  o.record = false, o.mark = false;
+  o.make();
+  put(o.dir / "GAME1.SAV", "a save");
+  rekit::OldInstallGame g = game_for({o.dir});
+  g.known_names = {"mw1r.exe", "SDL3.dll", "data/ui/hub.json", "data/rules/units.json", "licenses/MIT.txt", "README.txt"};
+  const std::vector<rekit::OldInstall> r = run(g, own);
+  EXPECT(r.size() == 1 && r[0].by_name && r[0].kept == std::vector<std::string>({"GAME1.SAV"}));
+  EXPECT(!fs::exists(o.dir / "mw1r.exe") && !fs::exists(o.dir / "data") && !fs::exists(o.dir / "unins000.exe"));
+  if (!r.empty()) EXPECT(rekit::old_install_log(r[0], "MW1").find("(by name: no record of sums)") != std::string::npos);
+  // Without its unins000.exe (only the .dat): nothing to go by, untouched.
+  Old dat{base / "dat"};
+  dat.record = false, dat.mark = false;
+  dat.make();
+  fs::remove(dat.dir / "unins000.exe");
+  EXPECT(run(game_for({dat.dir}), own).empty());
+  g.folders = {dat.dir.string()};
+  EXPECT(run(g, own).empty() && fs::exists(dat.dir / "mw1r.exe"));
+}
+
+// The program record's folder is a candidate too (once, however often it's named); another game's record is not.
+TEST(old_install_from_the_program_record) {
+  const fs::path base = root("record"), own = base / "new", user = base / "user";
+  Old o{base / "old"};
+  o.make();
+  put(user / "rebuild-program.txt", "# where\ngame=mw1r\nprogram=" + (o.dir / "mw1r.exe").string() + "\nversion=mw1r-v1.1.0\n");
+  rekit::OldInstallGame g = game_for({o.dir});
+  g.user_folder = user.string();
+  const std::vector<rekit::OldInstall> r = run(g, own);
+  EXPECT(r.size() == 1 && r[0].removed);
+  Old again{base / "again"};
+  again.make();
+  put(user / "rebuild-program.txt", "game=chi\nprogram=" + (again.dir / "mw1r.exe").string() + "\n");
+  g.folders.clear();
+  EXPECT(run(g, own).empty() && fs::exists(again.dir / "mw1r.exe"));
+  put(user / "rebuild-program.txt", "game=mw1r\nprogram=" + (again.dir / "mw1r.exe").string() + "\n");
+  EXPECT(run(g, own).size() == 1 && !fs::exists(again.dir));
+}
+
+// The registry reader: nothing off Windows; on Windows an AppId no Setup used has no entry. REKIT_TEST_APPID and
+// REKIT_TEST_APPID_AT (a Windows run's stand-in uninstall entry under HKCU, made and removed by the run): read back.
+TEST(old_install_registry_reader) {
+  const std::vector<fs::path> none = rekit::registered_install_locations({"{00000000-0000-0000-0000-000000000000}"});
+  EXPECT(none.empty());
+  const char* id = std::getenv("REKIT_TEST_APPID");
+  const char* at = std::getenv("REKIT_TEST_APPID_AT");
+  if (!id || !at) return;
+  const std::vector<fs::path> found = rekit::registered_install_locations({id});
+  std::printf("  %s: %zu entries\n", id, found.size());
+  EXPECT(!found.empty() && std::all_of(found.begin(), found.end(), [&](const fs::path& p) { return p == fs::path(at); }));
+  // And a candidate there is left alone through the real reader.
+  Old o{fs::path(at)};
+  o.make();
+  rekit::OldInstallGame g;
+  g.key = "mw1r", g.folders = {at}, g.app_ids = {id};
+  EXPECT(run(g, fs::path(REKIT_TEST_TMP) / "new").empty() && fs::exists(o.dir / "mw1r.exe"));
+  g.app_ids.clear();  // the same folder, its entry not the game's: cleared
+  EXPECT(run(g, fs::path(REKIT_TEST_TMP) / "new").size() == 1 && !fs::exists(o.dir));
+}
+
+// Windows: a junction (a reparse point std::filesystem doesn't call a link) is never followed either: the folder
+// itself one, or one inside it on the way to a record's file. Made with mklink /J, which needs no administrator.
+TEST(old_install_follows_no_junction) {
+#if !defined(_WIN32)
+  std::printf("  junctions are Windows': not here\n");
+#else
+  const fs::path base = root("junctions"), own = base / "new";
+  const fs::path outside = base / "outside";
+  put(outside / "rules/units.json", "data/rules/units.json");
+  auto junction = [](const fs::path& at, const fs::path& to) {
+    const std::wstring cmd = L"cmd /c mklink /J \"" + at.wstring() + L"\" \"" + to.wstring() + L"\" >nul";
+    return _wsystem(cmd.c_str()) == 0;
+  };
+  Old o{base / "old"};
+  o.files = {"mw1r.exe", "data/rules/units.json"};
+  o.make();
+  fs::remove_all(o.dir / "data");
+  EXPECT(junction(o.dir / "data", outside));
+  Old real{base / "real"};
+  real.make();
+  EXPECT(junction(base / "alias", real.dir));
+  EXPECT(run(game_for({base / "alias"}), own).empty() && fs::exists(real.dir / "mw1r.exe"));
+  const std::vector<rekit::OldInstall> r = run(game_for({o.dir}), own);
+  EXPECT(r.size() == 1 && fs::exists(outside / "rules/units.json") && !fs::exists(o.dir / "mw1r.exe"));
+  if (r.size() == 1) EXPECT(has(r[0].skipped, "data/rules/units.json: a link, not followed") && has(r[0].kept, "data"));
+  std::error_code ec;
+  fs::remove(o.dir / "data", ec), fs::remove(base / "alias", ec);  // the junctions themselves, not what they point to
+#endif
+}

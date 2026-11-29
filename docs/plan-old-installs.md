@@ -110,6 +110,27 @@ std::string old_install_words(const OldInstall& r, const std::string& title);  /
 `OldInstallGame` holds the earlier default folders, the AppIds and the record-less name list. A small Windows-only
 part reads the uninstall keys (both views, both roots). The `.iss` pass follows the helper line for line.
 
+As written (bt dev 3, 2026-11-29): `OldInstallGame { key, folders, user_folder, app_ids, known_names, registered }`
+(`user_folder`: its `rebuild-program.txt`'s folder is a candidate too; `registered` stands in for the registry in
+checks); `OldInstall` adds `by_name`, `retry` and `skipped` (record lines not followed). `old_install_said(r)` is
+whether the screen speaks (something stayed, a retry waits, an error); `old_install_log(r, title)` is the log's
+line (the words, "by name: no record of sums", each skipped line). `registered_install_locations(app_ids)` is the
+Windows reader. Details the `.iss` pass matches:
+
+- The record is read **line by line**: a line that isn't `<64 hex>  <path>` is skipped and said, never the whole
+  record refused; each path goes through `SafeRel` (`\` read as `/`; absolute, a drive or any `..` skipped).
+- **Links and junctions** (any reparse point) are never followed: the folder itself, and every part on the way to
+  a record's file (that line is skipped, "a link, not followed"). A link stays and is listed.
+- A file is removed only when it is a regular file whose SHA-256 is the line's (by name for a record-less release).
+  A removal refused for want of rights sets the retry, and then nothing else goes: the record, `unins000.*` and the
+  mark stay so the next start finds the folder again.
+- Otherwise the record, `unins000.exe/.dat/.msg` and the mark go, then **every folder the record names that is now
+  empty** (deepest first: one an earlier partial run emptied goes too), then the folder if it is empty.
+- Skipped as no candidate: another game's mark; a Setup's folder with no record (and, for a record-less release,
+  no `unins000.exe`), since there is nothing to go by; a folder that is this install's, around it or inside it.
+- What stayed is listed with '/' between folders; a top-level folder the record never names is one entry
+  (`mods/`, `install/`).
+
 ## 7. Tests: one table for both sides
 
 Each fixture is a folder built from a list, and each one runs through both the helper (kit tests on the Mac, then
