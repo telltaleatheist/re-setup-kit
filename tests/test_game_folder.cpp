@@ -170,6 +170,24 @@ TEST(game_folder_mark_the_running_apps_folder) {
   EXPECT(rekit::own_package_entry(ai.string(), "/tmp/.mount_x/usr/bin/demo", (ai / "Demo-x86_64.AppImage").string()) == "Demo-x86_64.AppImage");
   EXPECT(rekit::own_package_entry(ai.string(), (ai / "demo").string()) == "demo");
   EXPECT(rekit::own_package_entry(ai.string(), (ai / "sub" / "demo").string()).empty());
+  // An APPIMAGE inherited from a launcher's AppImage, naming a file in the folder, while this program runs from
+  // elsewhere: not the package, so that file is a stranger and nothing is marked.
+  const fs::path inherited = folder("mark-dmg/inherited");
+  put(inherited / "BattleTech-Launcher-x86_64.AppImage", "x"), put(inherited / "install" / "GAME.DAT", "x");
+  const char* had_ai = std::getenv("APPIMAGE");
+  const std::string old_ai = had_ai ? had_ai : "";
+  Home::set("APPIMAGE", (inherited / "BattleTech-Launcher-x86_64.AppImage").string().c_str());
+  error.clear();
+  EXPECT(!rekit::mark_game_folder(inherited.string(), "demo", {"install"}, &error) &&
+         error.find("BattleTech-Launcher-x86_64.AppImage") != std::string::npos && !fs::exists(inherited / rekit::kGameFolderMark));
+  Home::set("APPIMAGE", had_ai ? old_ai.c_str() : nullptr);
+  // The program's path spelling the app in another case: the same app on a disk that ignores case.
+  const fs::path lowered = dmg / "demo game.app" / "Contents" / "MacOS" / "demo";
+  if (fs::exists(lowered)) {
+    fs::remove(dmg / rekit::kGameFolderMark);
+    error.clear();
+    EXPECT(rekit::mark_game_folder(dmg.string(), "demo", {"install"}, &error, lowered.string()) && error.empty());
+  }
   bool unreadable = true;
   EXPECT(rekit::first_stranger(ai.string(), "Demo-x86_64.AppImage", {"install"}, &unreadable).empty() && !unreadable);
   EXPECT(rekit::first_stranger(ai.string(), "", {"install"}, &unreadable) == "Demo-x86_64.AppImage");

@@ -28,8 +28,10 @@ bool claim_game_folder(const std::string& dir, const std::string& key, std::stri
 // the program is not in `dir`. Only that one, by its path: some other app in the folder is never the package's.
 std::string own_package_entry(const std::string& dir, const std::string& program, const std::string& appimage = "");
 
-// The first entry directly in `dir` that is none of: `own` (own_package_entry's), what `stay` lists, the kit's own
-// files (its two marks, rebuild-game.txt, rekit-*.txt, .DS_Store). "" when there is none; `unreadable` true when the
+// The first entry directly in `dir` that is none of: `own` (own_package_entry's, matched as the same file however its
+// case is spelled), what `stay` lists, the kit's own files (its two marks, rebuild-game.txt, rekit-*.txt, .DS_Store).
+// A program alone counts its libraries beside it as strangers: a Setup's or a zip's folder is judged by its
+// rebuild-files.sha256 instead (mark_game_folder). "" when there is none; `unreadable` true when the
 // folder can't be read through. game_location and mark_game_folder judge a folder without a package record by it,
 // so the two never disagree.
 std::string first_stranger(const std::string& dir, const std::string& own, const std::vector<std::string>& stay, bool* unreadable);
@@ -39,7 +41,8 @@ std::string first_stranger(const std::string& dir, const std::string& own, const
 // is judged here, never on the caller's word: with a rebuild-files.sha256, only the files it names, what `stay` lists
 // and the kit's own (foreign_files); without one, only the running program's own package (own_package_entry: the
 // dmg's app, the AppImage), what `stay` lists and the kit's own (first_stranger). `program` stands for the running
-// program in checks ("": self_path(), with $APPIMAGE). Refused (false, `error`):
+// program in checks ("": self_path(), the AppImage file only when this runs from its mount, never an $APPIMAGE
+// inherited from a launcher's). Refused (false, `error`):
 // a missing folder, a drive's top, a home folder or its Desktop, Documents or Downloads, another game's mark, a
 // stranger file or a part that can't be read. The mark only says which game's folder this is: nothing is ever deleted
 // on its word (DESIGN.md, The mark).

@@ -114,7 +114,10 @@ std::string first_stranger(const std::string& dir, const std::string& own, const
   if (unreadable) *unreadable = false;
   for (auto it = fs::directory_iterator(fs::path(dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
     const std::string n = it->path().filename().string();
-    if ((!own.empty() && n == own) || kit_file(n) || std::find(stay.begin(), stay.end(), n) != stay.end()) continue;
+    if (kit_file(n) || std::find(stay.begin(), stay.end(), n) != stay.end()) continue;
+    // The package by identity, not by spelling: the program's path may spell it in another case (NTFS, APFS).
+    std::error_code same;
+    if (!own.empty() && (n == own || fs::equivalent(it->path(), fs::path(dir) / own, same))) continue;
     return n;
   }
   if (ec && unreadable) *unreadable = true;
@@ -135,9 +138,9 @@ bool mark_game_folder(const std::string& dir, const std::string& key, const std:
   const std::vector<std::string> other = foreign_files(dir, stay, 1, &no_manifest, &unseen);
   if (unseen) return why = "part of " + dir + " can't be read", false;
   if (no_manifest) {  // no record of the package's files: the running program's own package, what stays, the kit's own
-    const char* appimage = std::getenv("APPIMAGE");
-    const std::string own = own_package_entry(dir, program.empty() ? self_path() : program,
-                                              program.empty() && appimage ? appimage : "");
+    // self_path() is the AppImage file only when this runs from its mount ($APPDIR): an APPIMAGE inherited from a
+    // launcher's AppImage is never this program's package.
+    const std::string own = own_package_entry(dir, program.empty() ? self_path() : program);
     bool unreadable = false;
     const std::string n = first_stranger(dir, own, stay, &unreadable);
     if (unreadable) return why = "part of " + dir + " can't be read", false;
