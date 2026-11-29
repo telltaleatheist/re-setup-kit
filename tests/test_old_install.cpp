@@ -64,6 +64,8 @@ rekit::OldInstallGame game_for(const std::vector<fs::path>& folders, std::vector
   return g;
 }
 
+std::string sum_of(const std::string& s) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
+
 bool has(const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); }
 
 std::vector<rekit::OldInstall> run(const rekit::OldInstallGame& g, const fs::path& own) {
@@ -147,7 +149,7 @@ TEST(old_install_never_follows_a_line_into_the_players_folders) {
   n.files = {"mw1r.exe", "install/BTECH.EXE"};
   n.make();
   g.folders = {n.dir.string()};
-  g.known_names = {"mw1r.exe", "install/BTECH.EXE"};
+  for (const char* f : {"mw1r.exe", "install/BTECH.EXE"}) g.known_files.push_back({sum_of(f), f});
   const std::vector<rekit::OldInstall> b = run(g, own);
   EXPECT(b.size() == 1 && fs::exists(n.dir / "install/BTECH.EXE") && !fs::exists(n.dir / "mw1r.exe"));
 }
@@ -254,27 +256,59 @@ TEST(old_install_unwritable_is_said_and_retried) {
 #endif
 }
 
-// Row 13: a release that wrote no record (mw1r 1.0.0-1.0.2): its known names, by name, only beside its unins000.exe.
-TEST(old_install_by_name_without_a_record) {
+// Row 13: a release that wrote no record (mw1r 1.0.0-1.0.2): by name AND sum, from the game's known-files table (every
+// sum a name shipped with, across those releases), beside its unins000.exe or unins000.dat. An edited file stays.
+TEST(old_install_by_name_and_sum_without_a_record) {
   const fs::path base = root("names"), own = base / "new";
   Old o{base / "old"};
   o.record = false, o.mark = false;
-  o.make();
+  o.make();  // each file's text is its own name
   put(o.dir / "GAME1.SAV", "a save");
+  put(o.dir / "data/ui/hub.json", "hub as 1.0.1 shipped it");  // another release's sum for the same name
+  put(o.dir / "licenses/MIT.txt", "the player's own edit");
+  std::string table = "# mw1r 1.0.0-1.0.2\n\n";
+  for (const char* n : {"mw1r.exe", "SDL3.dll", "data/ui/hub.json", "data/rules/units.json", "licenses/MIT.txt", "README.txt"})
+    table += sum_of(n) + "  " + n + "\r\n";
+  table += sum_of("hub as 1.0.1 shipped it") + " *data/ui/hub.json\n";
   rekit::OldInstallGame g = game_for({o.dir});
-  g.known_names = {"mw1r.exe", "SDL3.dll", "data/ui/hub.json", "data/rules/units.json", "licenses/MIT.txt", "README.txt"};
+  std::string why;
+  EXPECT(rekit::parse_known_files(table, &g.known_files, &why) && g.known_files.size() == 7);
   const std::vector<rekit::OldInstall> r = run(g, own);
-  EXPECT(r.size() == 1 && r[0].by_name && r[0].kept == std::vector<std::string>({"GAME1.SAV"}));
+  EXPECT(r.size() == 1);
+  if (r.size() != 1) return;
+  EXPECT(r[0].by_name && r[0].kept == std::vector<std::string>({"GAME1.SAV", "licenses/MIT.txt"}));
   EXPECT(!fs::exists(o.dir / "mw1r.exe") && !fs::exists(o.dir / "data") && !fs::exists(o.dir / "unins000.exe"));
-  if (!r.empty()) EXPECT(rekit::old_install_log(r[0], "MW1").find("(by name: no record of sums)") != std::string::npos);
-  // Without its unins000.exe (only the .dat): nothing to go by, untouched.
+  EXPECT(rekit::old_install_log(r[0], "MW1").find("(by name and sum: no record)") != std::string::npos);
+  // Only the .dat of Inno's files: still a Setup's, cleared the same way; with no table, untouched.
   Old dat{base / "dat"};
   dat.record = false, dat.mark = false;
   dat.make();
   fs::remove(dat.dir / "unins000.exe");
-  EXPECT(run(game_for({dat.dir}), own).empty());
+  EXPECT(run(game_for({dat.dir}), own).empty() && fs::exists(dat.dir / "mw1r.exe"));
   g.folders = {dat.dir.string()};
-  EXPECT(run(g, own).empty() && fs::exists(dat.dir / "mw1r.exe"));
+  const std::vector<rekit::OldInstall> d = run(g, own);
+  EXPECT(d.size() == 1 && d[0].removed && !fs::exists(dat.dir));
+  // A zip copy (no unins000.*): untouched however the table names its files.
+  Old zip{base / "zip"};
+  zip.record = false, zip.uninstaller = false;
+  zip.make();
+  g.folders = {zip.dir.string()};
+  EXPECT(run(g, own).empty() && fs::exists(zip.dir / "mw1r.exe"));
+}
+
+// The table is strict, being shipped: a line not "<sha256>  <name>", or a name safe_relative would change, refuses it
+// whole, saying the line.
+TEST(old_install_known_files_table_is_strict) {
+  const std::string ok = sum_of("a") + "  data/a.txt\n";
+  std::vector<rekit::ManifestEntry> got;
+  std::string why;
+  EXPECT(rekit::parse_known_files("# only comments\n\n", &got, &why) && got.empty());
+  EXPECT(rekit::parse_known_files(ok + "# c\n" + std::string(64, 'A') + "  b\n", &got, &why) && got.size() == 2 && got[1].sha256 == std::string(64, 'a'));
+  for (const std::string& bad : {std::string("not a line\n"), sum_of("x") + " data/x\n", sum_of("x") + "  ../x\n", sum_of("x") + "  data\\x\n",
+                                 sum_of("x") + "  /abs\n", sum_of("x") + "  C:/x\n", sum_of("x") + "  a//b\n", std::string(63, 'a') + "g  x\n"}) {
+    got = {{"keep", "me"}};
+    EXPECT(!rekit::parse_known_files(ok + bad, &got, &why) && got.empty() && why.rfind("line 2: ", 0) == 0);
+  }
 }
 
 // The program record's folder is a candidate too (once, however often it's named); another game's record is not.

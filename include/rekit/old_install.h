@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "rekit/manifest.h"
+
 namespace rekit {
 
 struct OldInstallGame {
@@ -22,7 +24,9 @@ struct OldInstallGame {
                                          // family root's folder for it
   std::string user_folder;               // its rebuild-program.txt's program folder is a candidate too ("": none)
   std::vector<std::string> app_ids;      // its Inno AppIds ("{GUID}"); their InstallLocation is never touched
-  std::vector<std::string> known_names;  // a release that wrote no record: its files by name, only beside unins000.exe
+  // The releases that wrote no record: every name they shipped with every SHA-256 it had (parse_known_files: one line
+  // a pair). A file there goes only when its sum is one of its name's, and only beside unins000.exe or unins000.dat.
+  std::vector<ManifestEntry> known_files;
   // The player's folders in a game's folder ("mods", "saves"): a record line, or a known name, in one of them, or in
   // install/ (always the player's: the imported originals), is never followed but skipped and said.
   std::vector<std::string> players;
@@ -33,7 +37,7 @@ struct OldInstallGame {
 struct OldInstall {
   std::string dir;
   bool removed = false;              // the folder is gone
-  bool by_name = false;              // a release with no record: its known names, no sums
+  bool by_name = false;              // a release with no record: by name and sum (known_files)
   bool retry = false;                // couldn't be written (no administrator): tried again at the next start
   std::vector<std::string> kept;     // what stayed, relative with '/'; a folder of the player's as "name/"
   std::vector<std::string> skipped;  // record lines not followed: one leaving the folder, a link
@@ -57,6 +61,12 @@ inline constexpr const char* kOldInstallsSaid = "rekit-old-installs.txt";
 // quietly; a folder there that is no retry this time (cleared, gone) leaves it, and the file goes when empty. No
 // `user_folder`: nothing kept, a retry said each start. Portable mode skips the helper, so the file is never made.
 std::string old_install_note(const std::string& user_folder, const std::vector<OldInstall>& results, const std::string& title);
+
+// A game's known-files table (OldInstallGame::known_files): sha256sum's lines, "<64 hex>  <name>" (or " *<name>"), a
+// name relative with '/' between folders and repeated once for each sum it shipped with; '#' lines and blank lines
+// skipped. Strict, being shipped: any other line, or a name safe_relative would change, refuses the whole table (false,
+// `why` naming the line).
+bool parse_known_files(const std::string& text, std::vector<ManifestEntry>* out, std::string* why);
 
 // The InstallLocation of each AppId's uninstall entry ("<AppId>_is1"), per user and for all users, in both registry
 // views. Windows only; empty elsewhere.

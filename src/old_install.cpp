@@ -4,6 +4,7 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <system_error>
 
@@ -130,15 +131,17 @@ OldInstall clear_one(const fs::path& d, const std::string& dir, const OldInstall
   OldInstall r;
   r.dir = dir;
   std::vector<ManifestEntry> lines;
+  std::map<std::string, std::set<std::string>> known;  // a record-less release's: each name's every shipped sum
   std::error_code ec;
   const fs::path record = d / kFilesManifest;
   if (regular(record)) {
     std::ifstream in(record, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     record_lines(text, &lines, &r.skipped);
-  } else if (regular(d / "unins000.exe") && !game.known_names.empty()) {
-    r.by_name = true;
-    for (const std::string& n : game.known_names) lines.push_back({"", n});
+  } else {
+    r.by_name = true;  // no record: the known-files table, one line per name (its sums in `known`)
+    for (const ManifestEntry& e : game.known_files)
+      if (known[e.path].insert(e.sha256).second && known[e.path].size() == 1) lines.push_back({"", e.path});
   }
   std::set<fs::path> folders;  // the record's folders (an earlier run's partial clear may have emptied some)
   std::set<std::string> ours;  // the record's first parts: a folder of the record's is listed file by file
@@ -168,7 +171,8 @@ OldInstall clear_one(const fs::path& d, const std::string& dir, const OldInstall
     }
     for (fs::path f = p.parent_path(); f.native().size() > d.native().size(); f = f.parent_path()) folders.insert(f);
     if (!regular(p)) continue;  // gone already, or not a file
-    if (!r.by_name && sha256_path_hex(p) != e.sha256) continue;  // changed: the player's now
+    const std::string sum = sha256_path_hex(p);
+    if (r.by_name ? !known[e.path].count(sum) : sum != e.sha256) continue;  // changed: the player's now
     if (!fs::remove(p, ec) && ec) {
       if (permission(ec)) r.retry = true;
       if (r.error.empty()) r.error = rel + ": " + ec.message();
@@ -271,10 +275,35 @@ std::vector<OldInstall> clear_old_installs(const OldInstallGame& game, const std
     const std::string key = mark_key(real);
     if (!key.empty() && key != game.key) continue;  // another game's
     // Nothing to go by: no record, and no names for a release that wrote none (then only beside its unins000.exe).
-    if (!regular(real / kFilesManifest) && !(regular(real / "unins000.exe") && !game.known_names.empty())) continue;
+    if (!regular(real / kFilesManifest) && game.known_files.empty()) continue;
     out.push_back(clear_one(real, dir, game));
   }
   return out;
+}
+
+bool parse_known_files(const std::string& text, std::vector<ManifestEntry>* out, std::string* why) {
+  out->clear();
+  size_t at = 0;
+  int number = 0;
+  while (at < text.size()) {
+    const size_t end = std::min(text.find('\n', at), text.size());
+    std::string line = text.substr(at, end - at);
+    at = end + 1, ++number;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty() || line[0] == '#') continue;
+    bool ok = line.size() >= 67 && line[64] == ' ' && (line[65] == ' ' || line[65] == '*');
+    for (size_t i = 0; ok && i < 64; ++i) ok = std::isxdigit(static_cast<unsigned char>(line[i])) != 0;
+    const std::string name = ok ? line.substr(66) : std::string();
+    if (!ok || safe_relative(name) != name) {
+      out->clear();
+      *why = "line " + std::to_string(number) + ": " + (ok ? "not a plain relative name" : "not \"<sha256>  <name>\"");
+      return false;
+    }
+    std::string sum = line.substr(0, 64);
+    std::transform(sum.begin(), sum.end(), sum.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    out->push_back({sum, name});
+  }
+  return true;
 }
 
 bool old_install_said(const OldInstall& r) {
@@ -327,7 +356,7 @@ std::string old_install_note(const std::string& user_folder, const std::vector<O
 
 std::string old_install_log(const OldInstall& r, const std::string& title) {
   std::string s = old_install_words(r, title);
-  if (r.by_name) s += " (by name: no record of sums)";
+  if (r.by_name) s += " (by name and sum: no record)";
   if (!r.error.empty() && (r.retry || !r.kept.empty())) s += " (" + r.error + ")";
   for (const std::string& k : r.skipped) s += " [line skipped: " + k + "]";
   return s;

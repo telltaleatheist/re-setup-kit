@@ -64,8 +64,11 @@ Everything else stays: saves, cfg, mods, changed files, unknown files. The playe
   Remake from mw1-v1.0.0). bt dev 3 checks the MW1 Rebuild, Inception and Revenge histories for releases that kept
   them beside the program: none did (mw1r, chi and chr used the player folder from their first release; bt dev 3).
 
-- **Releases that wrote no record** (mw1r 1.0.0-1.0.2): a per-game list of known names, used only when
-  `unins000.exe` is there, with no sums because none exist. The log says so ("by name: no record of sums").
+- **Releases that wrote no record** (mw1r 1.0.0-1.0.2; MW3 before v1.8.1, PM before pm-v1.4.0, the Remake before
+  mw1-v1.2.0): by name **and sum**, never by name alone (the lead's decision, 2026-11-29). Each game ships a
+  known-files table built from its pre-record releases' win64 zips: every name with every SHA-256 it shipped with,
+  in sha256sum's format, one line a pair (`parse_known_files`, strict). A file goes only when its sum is one of its
+  name's, beside `unins000.exe` or `unins000.dat`; an edited file stays. The log says "by name and sum: no record".
 - **Words**, the same in every game. A clean removal is said in the log only. The screen is for when something
   stayed or a retry is waiting: once, in the corner notice at the program's start, which shows one thing at a
   time, in this order: UPDATE AVAILABLE, then this, then the SETUP hint. In the Setup, the finish page says it only
@@ -107,14 +110,14 @@ std::vector<OldInstall> clear_old_installs(const OldInstallGame& game, const std
 std::string old_install_words(const OldInstall& r, const std::string& title);  // section 3's words
 ```
 
-`OldInstallGame` holds the earlier default folders, the AppIds and the record-less name list. A small Windows-only
+`OldInstallGame` holds the earlier default folders, the AppIds and the record-less known-files table. A small Windows-only
 part reads the uninstall keys (both views, both roots). The `.iss` pass follows the helper line for line.
 
 As written (bt dev 3, 2026-11-29): `OldInstallGame { key, folders, user_folder, app_ids, known_names, registered }`
 (`user_folder`: its `rebuild-program.txt`'s folder is a candidate too; `registered` stands in for the registry in
 checks); `OldInstall` adds `by_name`, `retry` and `skipped` (record lines not followed). `old_install_said(r)` is
 whether the screen speaks (something stayed, a retry waits, an error); `old_install_log(r, title)` is the log's
-line (the words, "by name: no record of sums", each skipped line). `registered_install_locations(app_ids)` is the
+line (the words, "by name and sum: no record", each skipped line). `registered_install_locations(app_ids)` is the
 Windows reader. Details the `.iss` pass matches:
 
 - The record is read **line by line**: a line that isn't `<64 hex>  <path>` is skipped and said, never the whole
@@ -125,13 +128,13 @@ Windows reader. Details the `.iss` pass matches:
   sum matches. "install/ is never deleted" no longer rests on records not naming it.
 - **Links and junctions** (any reparse point) are never followed: the folder itself, and every part on the way to
   a record's file (that line is skipped, "a link, not followed"). A link stays and is listed.
-- A file is removed only when it is a regular file whose SHA-256 is the line's (by name for a record-less release).
+- A file is removed only when it is a regular file whose SHA-256 is the line's (for a record-less release, one of the known-files table's sums for its name).
   A removal refused for want of rights sets the retry, and then nothing else goes: the record, `unins000.*` and the
   mark stay so the next start finds the folder again.
 - Otherwise the record, `unins000.exe/.dat/.msg` and the mark go, then **every folder the record names that is now
   empty** (deepest first: one an earlier partial run emptied goes too), then the folder if it is empty.
-- Skipped as no candidate: another game's mark; a Setup's folder with no record (and, for a record-less release,
-  no `unins000.exe`), since there is nothing to go by; a folder that is this install's, around it or inside it.
+- Skipped as no candidate: another game's mark; a Setup's folder with no record when the game has no known-files
+  table, since there is nothing to go by; a folder that is this install's, around it or inside it.
 - What stayed is listed with '/' between folders; a top-level folder the record never names is one entry
   (`mods/`, `install/`).
 
@@ -156,7 +159,7 @@ restricted-token normal-user run), with the same expected results:
 | a link in it, or `D` itself a link/junction | link not followed; `D` untouched |
 | a record line leaving the folder (`..\x`, `C:\x`) | line skipped, said |
 | read-only (all-users, standard user) | said, retried next start |
-| record-less mw1r 1.0.x with `unins000.exe` | known names gone, said "by name" |
+| record-less (mw1r 1.0.x, MW3/PM/Remake before their records) with `unins000.*` | files whose sum the table lists for their name gone, an edited one stays; said "by name and sum" |
 
 Breaks: sums ignored (a changed file goes); the Setup proof ignored, or the mark taken as proof (a zip copy cleared); the registry check
 ignored (a registered copy cleared); links followed.
