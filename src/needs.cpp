@@ -53,9 +53,16 @@ bool pid_alive(long pid) {
 #endif
 }
 
+// Something there but the kit's own fill names (rekit/files.h): a stage or a put in place's mark alone is no copy.
 bool holds_files(const fs::path& p) {
   std::error_code ec;
-  return fs::exists(fs::symlink_status(p, ec)) && !(fs::is_directory(fs::symlink_status(p, ec)) && fs::is_empty(p, ec));
+  if (!fs::exists(fs::symlink_status(p, ec))) return false;
+  if (!fs::is_directory(fs::symlink_status(p, ec))) return true;
+  for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string n = it->path().filename().string();
+    if (n != kFillStage && n != kFillOld && n != kFillMark && n != kFillLock) return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -130,9 +137,8 @@ NeedInstall install_need(const std::string& folder_name, const std::string& fold
     if (ec) return r.why = place + " could not be made", r;
   }
   const fs::path to = fs::path(place) / "install", part = fs::path(place) / "install.part";
-  // install\ there already (an all-users Setup's): a fill of it stopped part way finished, or its stage cleared, first.
-  if (fs::is_directory(fs::symlink_status(to, ec))) stage_folder(to.string());
-  if (holds_files(to)) return r.busy = true, r.why = to.string() + " holds files already", r;
+  // Filled already: busy before any claim. A put in place stopped part way (its mark) is finished under the claim.
+  if (holds_files(to) && !filling(to.string())) return r.busy = true, r.why = to.string() + " holds files already", r;
   // The claim: one mkdir. A killed try's (its mark, its process gone) is cleared first.
   if (fs::exists(fs::symlink_status(part, ec))) {
     const std::string mark = read_text(part / kNeedPartMark);
@@ -152,6 +158,10 @@ NeedInstall install_need(const std::string& folder_name, const std::string& fold
     m.close();
     if (!m) return fs::remove_all(part, ec), r.why = part.string() + " could not be marked", r;
   }
+  // install\ there already (an all-users Setup's): only under the claim is a stopped fill of it finished, or a stage
+  // it left cleared; before it, a second setup would clear the stage of one still filling.
+  if (fs::is_directory(fs::symlink_status(to, ec))) stage_folder(to.string());
+  if (holds_files(to)) return fs::remove_all(part, ec), r.busy = true, r.why = to.string() + " holds files already", r;
   const fs::path inner = part / "install";
   std::string fill_why;
   bool filled = false;

@@ -1,6 +1,8 @@
 // Other games a game needs (DESIGN.md, Other games a game needs): where their files go, the atomic install one writer
 // wins, the users record, the scope, and a Mac app moving into a folder made this way.
+#include <algorithm>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -233,6 +235,82 @@ TEST(needs_one_writer_wins) {
   EXPECT(!r.ok && !r.busy && r.why == "the disc is damaged" && !fs::exists(l / "install") && !fs::exists(part));
   r = go([](const std::string&, std::string* w) { return *w = "cancelled", false; });
   EXPECT(!r.ok && r.cancelled && !fs::exists(part));
+}
+
+namespace {
+long this_pid_for_test() {
+#if defined(_WIN32)
+  return static_cast<long>(_getpid());
+#else
+  return static_cast<long>(getpid());
+#endif
+}
+}  // namespace
+
+// A second setup while the first is still putting its copy together inside install\ (its claim live, its stage there
+// with no mark yet): busy, the first one's stage untouched. The stage is looked at only under the claim.
+TEST(needs_second_setup_leaves_a_live_fill_alone) {
+  Home h("needs_live_stage");
+  const fs::path l = fs::path(rekit::default_family_root(false)) / "MechWarrior 3", to = l / "install", part = l / "install.part";
+  std::string why;
+  EXPECT(rekit::claim_game_folder(l.string(), "mw3", &why));
+  fs::create_directories(to);
+  put(part / rekit::kNeedPartMark, "pid=" + std::to_string(this_pid_for_test()) + "\nat=" + std::to_string(std::time(nullptr)) + "\n");
+  put(to / rekit::kFillStage / "zbd" / "reader.zbd", "the first setup's");
+  fills = 0;
+  const rekit::NeedInstall r = go();
+  EXPECT(!r.ok && r.busy && fills == 0 && fs::exists(part));
+  EXPECT(read(to / rekit::kFillStage / "zbd" / "reader.zbd") == "the first setup's");
+}
+
+// A put in place that stopped part way (its claim's process gone, its mark at phase=up): the next try clears the dead
+// claim, takes its own, and only then finishes the stopped one; the copy is whole, so busy, and nothing is left behind.
+TEST(needs_stopped_fill_finished_under_the_claim) {
+  Home h("needs_stopped_fill");
+  const fs::path l = fs::path(rekit::default_family_root(false)) / "MechWarrior 3", to = l / "install", part = l / "install.part";
+  std::string why;
+  EXPECT(rekit::claim_game_folder(l.string(), "mw3", &why));
+  fs::create_directories(to / rekit::kFillOld);
+  put(part / rekit::kNeedPartMark, "pid=2147483000\n");
+  put(to / rekit::kFillMark, "phase=up\n");
+  put(to / rekit::kFillStage / "zbd" / "reader.zbd", "the stopped try's");
+  fills = 0;
+  const rekit::NeedInstall r = go();
+  EXPECT(!r.ok && r.busy && fills == 0 && read(to / "zbd" / "reader.zbd") == "the stopped try's");
+  EXPECT(!fs::exists(to / rekit::kFillStage) && !fs::exists(to / rekit::kFillOld) && !fs::exists(to / rekit::kFillMark));
+  EXPECT(!fs::exists(part));
+}
+
+// A standard user of an all-users install (2026-11-29, kept as the intended behavior): {app} and its parent not
+// theirs, install\ writable by every account. The need goes to that user's own folder; nothing is written in {app}
+// or its install\ (a later change must not send such users into the shared install\).
+TEST(needs_unelevated_all_users_install_goes_to_the_user_folder) {
+#if !defined(_WIN32)
+  if (geteuid() == 0) return;  // root writes anywhere: the case can't be made
+  Home h("needs_unelevated");
+  const fs::path root = rekit::default_family_root(true), l = root / "MechWarrior 3", to = l / "install";
+  std::string why;
+  EXPECT(rekit::claim_game_folder(l.string(), "mw3", &why));
+  fs::create_directories(to);
+  const auto listing = [](const fs::path& d) {
+    std::vector<std::string> n;
+    for (const auto& e : fs::directory_iterator(d)) n.push_back(e.path().filename().string());
+    std::sort(n.begin(), n.end());
+    return n;
+  };
+  const std::vector<std::string> before = listing(l);
+  fs::permissions(to, fs::perms::all);
+  fs::permissions(l, fs::perms::owner_read | fs::perms::owner_exec | fs::perms::group_read | fs::perms::group_exec |
+                         fs::perms::others_read | fs::perms::others_exec);
+  fs::permissions(root, fs::status(l).permissions());
+  fills = 0;
+  const rekit::NeedInstall r = go(fill_ok, true);
+  fs::permissions(root, fs::perms::owner_all);
+  fs::permissions(l, fs::perms::owner_all);
+  const fs::path user = fs::path(rekit::family_settings_root()) / "MechWarrior 3" / "install";
+  EXPECT(r.ok && fills == 1 && same(r.install, user) && read(user / "zbd" / "reader.zbd") == "the files");
+  EXPECT(fs::is_empty(to) && listing(l) == before);
+#endif
 }
 
 TEST(needs_scope_per_user_never_all_users) {
