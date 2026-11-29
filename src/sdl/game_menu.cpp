@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "rekit/backup.h"
+#include "rekit/code_page.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
 #include "rekit/program_record.h"
@@ -1566,6 +1567,11 @@ GameMenu::GameMenu(MenuHooks hooks, const Theme& theme) : impl_(std::make_unique
   if (!b.empty()) m.bold.open_memory(b.data(), b.size());
   if (!f.empty()) m.body.open_memory(f.data(), f.size());
   m.load_sounds();
+  // A Windows that ignores the program's UTF-8 setting (rekit/code_page.h): said once, at the game's start (each game
+  // makes its menu once). REKIT_CODE_PAGE (checks) stands in for the system's code page.
+  std::string code_page = rekit::code_page_note();
+  if (const char* cp = SDL_getenv("REKIT_CODE_PAGE"); cp && *cp) code_page = rekit::code_page_note(static_cast<unsigned>(std::strtoul(cp, nullptr, 10)));
+  if (!code_page.empty()) m.log("menu: " + code_page);
   m.show_hint_at_start();
   m.test_keys = read_test_keys([&m](const std::string& l) { m.log(l); });
   if (m.h.update.usable() && !m.h.user_folder.empty()) {

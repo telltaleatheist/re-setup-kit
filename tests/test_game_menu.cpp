@@ -297,6 +297,23 @@ TEST(game_menu_keys_off_under_test_mode) {
 
 // The hint: at every start, for 10 seconds, the launcher's starts too (2026-11-29: it showed on the first three starts
 // only, and never from the launcher). Nothing is counted: the earlier count's setup-hint.txt goes, once.
+// The code-page line (rekit/code_page.h): logged once at the menu's making when the code page is not UTF-8, never
+// when it is (REKIT_CODE_PAGE stands in for the system's).
+TEST(game_menu_says_a_code_page_that_is_not_utf8) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", nullptr);
+  Host host;
+  for (const char* cp : {"1252", "65001"}) {
+    env.set("REKIT_CODE_PAGE", cp);
+    host.log.clear();
+    GameMenu m(host.hooks(), {});
+    const bool said = host.logged("Windows is not using UTF-8 for this program (code page 1252;");
+    EXPECT(said == (std::string(cp) == "1252"));
+    EXPECT(!host.logged("code page 65001"));
+  }
+  env.set("REKIT_CODE_PAGE", nullptr);
+}
+
 TEST(game_menu_hint_at_every_start) {
   Env env;
   env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", nullptr);

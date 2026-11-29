@@ -1110,6 +1110,21 @@ press.
 
 The update source's `keep_now` (2026-11-28) is asked at backup time, for saves made after the start.
 
+## Names on Windows (2026-11-29)
+
+SDL gives every path as UTF-8 (the user folder, the program's folder, a
+picked file), and the kit and the games hand those bytes to
+`std::filesystem` and the C file calls, which read them in the process's
+ANSI code page. Each game's program carries a manifest naming UTF-8 as that
+code page (`<activeCodePage>UTF-8</activeCodePage>`), so the two are the
+same, and every game's package build refuses a program without it. Windows
+before 10 version 1903 ignores that setting; a name outside the system's
+code page (a user name like "José" on some systems) is then read wrong.
+Nothing is changed for that case. The menu inside a game logs one line at
+its start when the code page is not UTF-8 (`rekit/code_page.h`), so a
+player's report on such a system explains itself; a program without the
+menu (the launcher) calls `code_page_note()` itself.
+
 ## Where the code comes from (mw3-re, 2026-11-21)
 
 | Kit piece | From | Notes |
