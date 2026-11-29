@@ -13,6 +13,7 @@
 #endif
 
 #include "check.h"
+#include "rekit/family_root.h"
 
 namespace check {
 std::vector<Test>& registry() {
@@ -44,8 +45,67 @@ const char* rekit_test_tmp() {
   return dir->c_str();
 }
 
+namespace {
+namespace fs = std::filesystem;
+
+void put_env(const char* name, const std::string& value) {
+#if defined(_WIN32)
+  _putenv_s(name, value.c_str());
+#else
+  setenv(name, value.c_str(), 1);
+#endif
+}
+
+// A real family folder or record as it was before the tests: whether it was there, and when it last changed.
+struct RealPlace {
+  fs::path path;
+  bool existed = false;
+  fs::file_time_type changed{};
+};
+RealPlace look(const fs::path& p) {
+  std::error_code ec;
+  RealPlace r{p};
+  r.existed = !p.empty() && fs::exists(p, ec);
+  if (r.existed) r.changed = fs::last_write_time(p, ec);
+  return r;
+}
+// "" when it is as it was; else what happened to it.
+std::string touched(const RealPlace& was) {
+  if (was.path.empty()) return "";
+  const RealPlace now = look(was.path);
+  if (now.existed != was.existed) return was.path.string() + (now.existed ? " was made" : " was removed");
+  if (now.existed && now.changed != was.changed) return was.path.string() + " was changed";
+  return "";
+}
+
+// Every test in a home of its own (2026-11-28: a test made the real %LOCALAPPDATA%\Programs\BattleTech on Windows,
+// where HOME moves nothing). Each variable the kit reads for a user's or the machine's folders points inside the
+// tests' folder; a test that sets one restores it. The real family folders and record are noted first, and a test that
+// made or changed one fails, naming it.
+std::vector<RealPlace> own_home() {
+  std::vector<RealPlace> real;
+  for (const std::string& p : {rekit::default_family_root(false), rekit::default_family_root(true), rekit::family_root_record_path(),
+                               rekit::family_settings_root()})
+    real.push_back(look(p));
+  if (const char* w = std::getenv("REKIT_GUARD_WATCH"); w && *w) real.push_back(look(w));  // checks of the guard itself
+  const fs::path home = fs::path(rekit_test_tmp()) / "home";
+  struct Var { const char* name; const char* under; };
+  for (const Var& v : {Var{"HOME", ""}, Var{"USERPROFILE", ""}, Var{"XDG_DATA_HOME", "share"}, Var{"APPDATA", "Roaming"},
+                       Var{"LOCALAPPDATA", "Local"}, Var{"ProgramFiles", "Program Files"}, Var{"ProgramW6432", "Program Files"},
+                       Var{"ProgramFiles(x86)", "Program Files (x86)"}, Var{"ProgramData", "ProgramData"},
+                       Var{"REKIT_APPLICATIONS", "Applications-shared"}}) {
+    const fs::path at = *v.under ? home / v.under : home;
+    std::error_code ec;
+    fs::create_directories(at, ec);
+    put_env(v.name, at.string());
+  }
+  return real;
+}
+}  // namespace
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  const std::vector<RealPlace> real = own_home();
   // Silent: no test, and no program a test starts, plays through the speakers (a driver already asked for stays).
 #if defined(_WIN32)
   if (!std::getenv("SDL_AUDIO_DRIVER")) _putenv_s("SDL_AUDIO_DRIVER", "dummy");
@@ -75,6 +135,11 @@ int main() {
     const int before = check::failures;
     t.fn();
     ++ran;
+    for (const RealPlace& r : real)
+      if (const std::string what = touched(r); !what.empty()) {
+        std::printf("  FAILED %s touched a real folder: %s\n", t.name, what.c_str());
+        ++check::failures;
+      }
     std::printf("%s %s\n", check::failures == before ? "ok  " : "FAIL", t.name);
   }
   std::printf("%d tests, %d failed checks\n", ran, check::failures);

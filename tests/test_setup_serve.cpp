@@ -341,8 +341,18 @@ TEST(setup_served_shared_copy) {
   penv.set("HOME", home.string());
   penv.set("XDG_DATA_HOME", (home / "share").string());
   penv.set("REKIT_APPLICATIONS", (home / "Applications").string());
+  // Windows' family folders and record (2026-11-28: a run on Windows made the real %LOCALAPPDATA%\Programs\BattleTech).
+  penv.set("APPDATA", (home / "Roaming").string());
+  penv.set("LOCALAPPDATA", (home / "Local").string());
+  penv.set("ProgramFiles", (home / "Program Files").string());
   penv.set("RE_KIT_TEST", "1");
   fs::create_directories(home / "Applications");
+  // Every family folder and record this test can touch is inside its home, on every system.
+  for (const std::string& p : {rekit::default_family_root(false), rekit::default_family_root(true), rekit::family_root_record_path()}) {
+    const fs::path rel = fs::path(p).lexically_relative(home);
+    EXPECT(!p.empty() && !rel.empty() && *rel.begin() != "..");
+    if (p.empty() || rel.empty() || *rel.begin() == "..") return;  // never on to write outside it
+  }
   int installs = 0;
   Game g = demo(&installs);
   EXPECT(rekit::sdl::serves_setup({"--shared"}));
