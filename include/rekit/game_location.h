@@ -47,7 +47,7 @@ bool move_mac_app_into(const std::string& app, const std::string& folder, const 
 // turned into kMovePartMark when the copy is whole, then `from` removed; a fill stopped part way is cleared (only the
 // files `from` holds) and made again. A missing `to` on the same disk is a
 // rename; any other refusal of the rename than another disk (a file held open, no rights) moves nothing. Across disks,
-// when `to`'s disk has room: a copy into <to>.part (each file's size checked, made writable: a CD's read-only files),
+// when `to`'s disk has room: a copy into <to>.part (each file's size and SHA-256 checked against its source, made writable: a CD's read-only files),
 // renamed to `to`, its mark (kMovePartMark) removed, then `from` removed; never half moved (short of room, or any step
 // failing, `from` stays and is read where it is). A <to>.part a stopped move left is cleared first; a `to` still
 // holding the mark is a finished copy, the move completed. Links are never followed. The caller then repoints its own

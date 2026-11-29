@@ -319,6 +319,20 @@ TEST(move_user_install_moves_once) {
   m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(!m.moved && whole(from) && fs::is_directory(to) && fs::is_empty(to) && m.why.find("not enough room") != std::string::npos);
   env.set("REKIT_MOVE_FREE", "");
+  // A file that copies to the right size with other bytes (REKIT_MOVE_FLIP: the test flips one in the copy): caught,
+  // nothing moved, both the fill and the .part copy.
+  env.set("REKIT_MOVE_FLIP", "Mech3.exe");
+  from = base / "d6" / "user" / "install", to = base / "d6" / "L" / "install";
+  fill(from), fs::create_directories(to);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  std::printf("  flipped: %s\n", m.why.c_str());
+  EXPECT(!m.moved && whole(from) && fs::is_directory(to) && fs::is_empty(to) && m.why.find("did not copy the same") != std::string::npos);
+  env.set("REKIT_MOVE_COPY", "1");
+  from = base / "d7" / "user" / "install", to = base / "d7" / "L" / "install";
+  fill(from);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  EXPECT(!m.moved && whole(from) && !fs::exists(to) && !fs::exists(to.string() + ".part") && m.why.find("did not copy the same") != std::string::npos);
+  env.set("REKIT_MOVE_COPY", ""), env.set("REKIT_MOVE_FLIP", "");
   // A fill stopped once whole (the part mark in `to`): finished by the next start.
   from = base / "d5" / "user" / "install", to = base / "d5" / "L" / "install";
   fill(from), fill(to), put(to / rekit::kMovePartMark, "x");

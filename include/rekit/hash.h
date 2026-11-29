@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 // SHA-256 and MD5 (from mw3-re's patch_import): files checked against known sums.
@@ -8,6 +9,8 @@ namespace rekit {
 std::string sha256_hex(const uint8_t* data, size_t n);
 // A file's SHA-256 as hex, read a megabyte at a time; empty when it cannot be read.
 std::string sha256_file_hex(const std::string& path);
+// The same by a path (opened wide on Windows: a folder outside the code page, a user's own name, reads too).
+std::string sha256_path_hex(const std::filesystem::path& path);
 // The same over data given in pieces (a mod's files, EXPORT and IMPORT);
 // hex() once, at the end.
 struct Sha256 {

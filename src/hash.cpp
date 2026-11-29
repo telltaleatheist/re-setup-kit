@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <vector>
 
 namespace rekit {
@@ -73,6 +74,18 @@ std::string sha256_file_hex(const std::string& path) {
   const bool bad = std::ferror(f) != 0;
   std::fclose(f);
   return bad ? std::string() : s.hex();
+}
+
+std::string sha256_path_hex(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return {};
+  Sha256 s;
+  std::vector<char> buf(1 << 20);
+  while (in.read(buf.data(), static_cast<std::streamsize>(buf.size())) || in.gcount() > 0) {
+    s.add(reinterpret_cast<const uint8_t*>(buf.data()), static_cast<size_t>(in.gcount()));
+    if (!in) break;
+  }
+  return in.bad() ? std::string() : s.hex();
 }
 
 std::string sha256_hex(const uint8_t* data, size_t n) {

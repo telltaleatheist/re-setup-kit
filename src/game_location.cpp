@@ -10,6 +10,7 @@
 
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
+#include "rekit/hash.h"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -316,7 +317,12 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
     if (!ec) fs::copy_file(f / rel, dest / rel, fs::copy_options::overwrite_existing, ec);
     if (ec) return give_up("could not copy " + rel.string() + " (" + ec.message() + ")");
     writable(dest / rel);
+    if (const char* x = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_FLIP") : nullptr; x && *x && rel == x)  // checks
+      if (std::fstream io(dest / rel, std::ios::in | std::ios::out | std::ios::binary); io) io.seekp(0), io.put('#');
     if (fs::file_size(dest / rel, ec) != size || ec) return give_up(rel.string() + " did not copy whole");
+    // Copy, verify, then remove: each file's bytes checked against its source before the old copy can go.
+    const std::string want = sha256_path_hex(f / rel);
+    if (want.empty() || sha256_path_hex(dest / rel) != want) return give_up(rel.string() + " did not copy the same");
   }
   // The copy whole: the part mark in `to` (a stop from here on is finished by the next start), then away.
   if (fill) fs::rename(t / kMoveFillMark, t / kMovePartMark, ec);

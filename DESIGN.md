@@ -914,7 +914,9 @@ moves into the family folder. The old defaults:
     (`owned`) and which copy its record names (`remembered`: a player who
     chose another copy since keeps theirs, nothing moved), then repoints its
     record and marks L. Only another disk turns a refused rename into a copy;
-    a file held open or no rights moves nothing. The copy's files are made
+    a file held open or no rights moves nothing. Every copied file is checked
+    against its source (size and SHA-256) before the old copy is removed:
+    copy, verify, then remove. The copy's files are made
     writable (a CD's are read-only), and removals clear read-only first. A
     stopped copy leaves `<to>.part` holding `rekit-move-part.txt`, which the
     next start clears; a `to` still holding it is a finished copy, completed
