@@ -81,3 +81,24 @@ TEST(status_notes_once_and_lacks) {
   EXPECT(rekit::parse_status(odd + "5}", &b) && b.notes_once == 1);
   EXPECT(rekit::parse_status(odd + "-2}", &b) && b.notes_once == 0);
 }
+
+// G3 (2026-11-28): "update" and "update_failed" are optional; a status without them says nothing about an update (an
+// older game, or one that never failed), and the --update lines read back as written.
+TEST(status_update_fields) {
+  rekit::Status s;
+  s.game = "demo", s.version = "1.2.0";
+  rekit::Status back;
+  EXPECT(rekit::parse_status(rekit::status_json(s), &back) && back.update == 0 && back.update_failed.empty());
+  EXPECT(rekit::status_json(s).find("update") == std::string::npos);
+  s.update = rekit::kServedUpdate, s.update_failed = "The update did not finish.";
+  EXPECT(rekit::parse_status(rekit::status_json(s), &back) && back.update == 1 && back.update_failed == "The update did not finish.");
+  rekit::UpdateMessage m, r;
+  m.step = "download", m.fraction = 0.42, m.got = 123456, m.words = "Downloading the update";
+  EXPECT(rekit::update_message_json(m).find("\"fraction\": 0.420000") != std::string::npos);
+  EXPECT(rekit::parse_update_message(rekit::update_message_json(m), &r) && !r.done && r.step == "download" && r.got == 123456 &&
+         r.fraction > 0.419 && r.fraction < 0.421 && r.words == m.words);
+  rekit::UpdateMessage d;
+  d.done = true, d.ok = true, d.pending = "setup";
+  EXPECT(rekit::parse_update_message(rekit::update_message_json(d), &r) && r.done && r.ok && r.pending == "setup" && r.version.empty());
+  EXPECT(!rekit::parse_update_message("{\"step\": \"x\"}", &r));  // no "done": not a message
+}

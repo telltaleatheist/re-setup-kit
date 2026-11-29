@@ -40,6 +40,9 @@ struct UpdateSource {
   // Program Files (x86) or %LOCALAPPDATA%\Programs. A copy in one moves into <family root>\<game_name> at its update
   // (the Setup's /DIR); any other folder is the player's pick and stays.
   std::vector<std::string> old_defaults;
+  // The update count's launcher= this update's note carries ("": kCountAgent, the game's own UPDATE NOW; --update
+  // sets kCountAgentLauncher: the launcher asked for it and sends no count of its own).
+  std::string count_agent;
   // --- For checks.
   std::string temp;          // the downloads' folder's parent; "": the system's temp folder
   bool allow_file = false;   // file:/// catalogs, homes and files
@@ -51,6 +54,7 @@ constexpr int kBackupsKept = 5;
 constexpr int kAppImageSeconds = 120;  // an AppImage release unpacking itself for a folder copy (extract_appimage)
 constexpr const char* kUpdateMark = "rekit-update-download.txt";
 constexpr const char* kCountAgent = "game";  // the count's launcher= when a game updated itself
+constexpr const char* kCountAgentLauncher = "launcher";  // when the launcher asked the game to (--update)
 
 // The Setup's /DIR for an update of a Windows Setup copy in `program_dir`: <family root>\<game_name> when that folder is
 // one of src.old_defaults, else "" (the registered folder: a player's pick is never moved).
@@ -107,6 +111,14 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
 // `finished`: "1.2.0 to 1.4.0 (github)" when this program is the version it installed, else "".
 std::string report_finished_update(const UpdateSource& src, const std::string& user_folder,
                                    const std::function<bool()>& go_on = nullptr, std::string* finished = nullptr);
+
+// An update handed to a Setup or a helper that did not finish (its failure file, kUpdateFailedName, in the kit's update
+// folder), in a player's words: "" while there is none. Read only: the next start logs and removes it
+// (report_finished_update), --update clears a stale one first. `detail`: what the file holds (the Setup's exit code),
+// for a log. For --status's update_failed.
+std::string update_failed_words(const UpdateSource& src, std::string* detail = nullptr);
+// The words for what a failure file holds ("setup <code> all|user", or the folder helper's line).
+std::string update_failed_words_for(const std::string& said);
 
 // The start-up check (plan section 4) on its own thread: the finished update's count, then, unless the launcher
 // started this program or the player unticked "Check for updates when <game> starts" or one ran in the last day, one

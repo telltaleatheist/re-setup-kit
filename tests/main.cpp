@@ -104,6 +104,9 @@ std::vector<RealPlace> own_home() {
 }  // namespace
 
 int main() {
+  // A stand-in Windows Setup for the update helper's failure path (test_update_sdl.cpp): this program, copied, ends with
+  // the code asked for and does nothing else.
+  if (const char* code = std::getenv("REKIT_STAND_IN_SETUP_EXIT"); code && *code) return std::atoi(code);
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::vector<RealPlace> real = own_home();
   // Silent: no test, and no program a test starts, plays through the speakers (a driver already asked for stays).

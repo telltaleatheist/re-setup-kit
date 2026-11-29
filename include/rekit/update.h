@@ -180,6 +180,8 @@ bool extract_appimage(const std::string& file, const std::string& to, const std:
 // The folder script's failure path leaves its reason in this file beside the script (the kit's update folder); the
 // next start logs it with the "did not finish" notice and removes it.
 inline constexpr const char* kUpdateFailedName = "rekit-update-failed.txt";
+// The Setup script's failure path (2026-11-28, G3): a Setup that ends with any code but 0 (a declined permission prompt,
+// a cancel, a failure) leaves "setup <code> all|user" in that file, read by update_failed_words for the player.
 // `dir`: the Setup's /DIR (an old-default copy moving into the family folder; "" the registered folder).
 std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart,
                                  const std::string& dir = "");
@@ -199,6 +201,7 @@ constexpr const char* kUpdateNoteName = "rekit-updated.txt";
 struct UpdateNote {
   std::string from, to, counts;
   bool github = false;
+  std::string agent;  // the count's launcher= ("" a game's own update, "game"; "launcher" one the launcher asked for)
 };
 bool write_update_note(const std::string& user_folder, const UpdateNote& note);
 bool take_update_note(const std::string& user_folder, UpdateNote* note);

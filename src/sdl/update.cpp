@@ -346,7 +346,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
     if (!b.ok) return r.words = "Your files could not be backed up, so nothing was changed: " + b.error, r;
     r.backup = b.folder;
   }
-  UpdateNote note{version_number(src.recipe.tag), version_number(to), counts, github};
+  UpdateNote note{version_number(src.recipe.tag), version_number(to), counts, github, src.count_agent};
   const auto noted = [&]() { write_update_note(user_folder, note); };
   const std::string dir = fs::path(file).parent_path().string();
   std::vector<std::string> restart;
@@ -457,6 +457,30 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
   return r;
 }
 
+std::string update_failed_words_for(const std::string& said) {
+  int code = 0;
+  char scope[8] = "";
+  if (std::sscanf(said.c_str(), "setup %d %7s", &code, scope) == 2) {
+    // A declined permission prompt: Inno Setup's elevation answered with ERROR_CANCELLED (1223), or the Setup ending
+    // before it began (1) in an all-users install, where the prompt is the likely cause.
+    if (code == 1223 || (code == 1 && std::string(scope) == "all"))
+      return "The update was not allowed to run (the permission prompt was declined, or the Setup could not start).";
+    if (code == 2 || code == 5) return "The update was canceled.";
+    return "The update did not finish.";
+  }
+  return "The update did not finish: the old copy could not be replaced.";
+}
+
+std::string update_failed_words(const UpdateSource& src, std::string* detail) {
+  std::error_code ec;
+  const fs::path base = src.temp.empty() ? fs::temp_directory_path(ec) : fs::path(src.temp);
+  if (base.empty() || src.recipe.key.empty()) return {};
+  std::string said = read_text(base / ("rekit-update-" + src.recipe.key) / kUpdateFailedName);  // never made here
+  while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) said.pop_back();
+  if (detail) *detail = said;
+  return said.empty() ? std::string() : update_failed_words_for(said);
+}
+
 std::string report_finished_update(const UpdateSource& src, const std::string& user_folder, const std::function<bool()>& go_on,
                                    std::string* finished) {
   UpdateNote n;
@@ -486,7 +510,8 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
   if (dir.empty()) return {};
   const fs::path got = fs::path(dir) / "count.txt";
   bool cancelled = false;
-  fetch_url(update_count_url(n.counts, src.recipe.key, n.from, n.to, n.github, kCountAgent), got.string(), 0, kit_settings().count_seconds, src.allow_file,
+  fetch_url(update_count_url(n.counts, src.recipe.key, n.from, n.to, n.github, n.agent.empty() ? kCountAgent : n.agent.c_str()), got.string(), 0,
+            kit_settings().count_seconds, src.allow_file,
             [&](double) { return !go_on || go_on(); }, &error, &cancelled, true);
   std::error_code ec;
   fs::remove(got, ec);

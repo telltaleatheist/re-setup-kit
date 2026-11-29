@@ -157,6 +157,36 @@ Each game program answers:
     what keeps a game from being ready; the two are never mixed.
   `kStatusVersion` stays 1: no field changes meaning, and a launcher that knows
   none of these reads a game that sets them as before.
+- `game --update --to <tag>` (2026-11-28, G3; `rekit/sdl/update_serve.h`): a
+  copy the launcher must not write over (one the game's own Setup installed,
+  or one the player unpacked) updated at the launcher's asking. A game that
+  answers it says `"update": 1` in its status (`kServedUpdate`, from
+  `served_update(src)`). The launcher keeps its own swap for copies it
+  installed; those are refused here ("update it from the launcher").
+  - The game trusts only `<tag>`: its own check (the signed catalog's homes, a
+    SHA256SUMS signed with the game's keys) must find that tag as the newest
+    release and newer than itself, or it refuses with the reason. Then UPDATE
+    NOW's steps: the backup, update.log, the update note, the swap by kind,
+    never a restart (the launcher starts the game).
+  - JSON lines on stdout (`UpdateMessage`): `{"done": false, "step":
+    "download", "fraction": 0.42, "got": 123456, "words": "..."}` for
+    `check`, `download`, `backup`, `install`; the last `{"done": true, "ok":
+    true, "version": "1.4.0"}`, or `"pending": "setup"` / `"folder"` (Windows:
+    the kit's helper finishes it once the game has ended), or `"ok": false`
+    with `why` (a player's words) or `cancelled`. A `cancel` line on stdin
+    stops it before the install. Exit 0 done or handed over, 1 cancelled, 2
+    refused or failed. The game's own log lines go to stderr.
+  - After a hand-over the launcher asks `--status` every 2 s: the version is
+    the tag's, done; `update_failed` (a player's words, "The update did not
+    finish.") says the helper or the Setup did not finish; neither in 10
+    minutes, "not finished yet". The helper's failure note
+    (`rekit-update-failed.txt` in the kit's update folder; the Setup's exit
+    code when it is not 0, so a declined permission prompt too) is what
+    `update_failed` reads, read only: the next start logs and removes it, and
+    `--update` clears a stale one first. A status without `update_failed`
+    says nothing (unknown, never failed); an older launcher ignores both keys.
+  - Counted once, by the game's next start, with `launcher=launcher` (the
+    note's `agent`); the launcher sends no count of its own.
 
 Settings stay each game's own (its write folder and config); the kit reads
 and writes only through the recipe's callbacks.

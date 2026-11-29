@@ -559,7 +559,10 @@ std::string windows_setup_script(const std::string& setup, bool all_users, unsig
                                  const std::string& dir) {
   if (!script_safe(setup) || !script_safe(restart) || !script_safe(dir)) return {};
   return wait_for(pid) + "start \"\" /wait \"" + setup + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART " +
-         (all_users ? "/ALLUSERS" : "/CURRENTUSER") + (dir.empty() ? std::string() : " \"/DIR=" + dir + "\"") + "\r\ndel \"" + setup + "\" >nul 2>nul\r\n" + finish(restart);
+         (all_users ? "/ALLUSERS" : "/CURRENTUSER") + (dir.empty() ? std::string() : " \"/DIR=" + dir + "\"") +
+         // Its exit code, negative ones too (if errorlevel 1 misses those), for the next start and the launcher.
+         "\r\nif not \"%errorlevel%\"==\"0\" echo setup %errorlevel% " + (all_users ? "all" : "user") + "> \"%~dp0" + kUpdateFailedName +
+         "\"\r\ndel \"" + setup + "\" >nul 2>nul\r\n" + finish(restart);
 }
 
 std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart,
@@ -602,6 +605,7 @@ bool write_update_note(const std::string& user_folder, const UpdateNote& note) {
   std::ofstream f(fs::path(user_folder) / kUpdateNoteName, std::ios::binary | std::ios::trunc);
   f << "# An update this game installed, reported once by its next start (re-setup-kit)\nfrom=" << note.from << "\nto=" << note.to
     << "\nsrc=" << (note.github ? "github" : "mirror") << "\ncounts=" << note.counts << "\n";
+  if (!note.agent.empty()) f << "agent=" << note.agent << "\n";
   return static_cast<bool>(f);
 }
 
@@ -616,6 +620,7 @@ bool take_update_note(const std::string& user_folder, UpdateNote* note) {
     else if (line.rfind("to=", 0) == 0) note->to = line.substr(3);
     else if (line == "src=github") note->github = true;
     else if (line.rfind("counts=https://", 0) == 0) note->counts = line.substr(7);
+    else if (line == "agent=launcher") note->agent = "launcher";  // only the values the kit writes
   }
   f.close();
   std::error_code ec;

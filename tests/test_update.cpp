@@ -350,6 +350,9 @@ TEST(update_windows_scripts) {
   EXPECT(s.find("start \"\" /wait \"C:\\Temp\\Demo-Setup-v1.4.0.exe\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER\r\n") != std::string::npos);
   EXPECT(s.find("start \"\" /d \"C:\\Games\\Demo\" \"C:\\Games\\Demo\\demo.exe\"\r\n") != std::string::npos && s.find("timeout") == std::string::npos);
   EXPECT(rekit::windows_setup_script("C:\\s.exe", true, 1, "").find("/ALLUSERS") != std::string::npos);
+  // G3: a Setup that does not end with 0 leaves its code and scope for the launcher (--status's update_failed).
+  EXPECT(s.find("if not \"%errorlevel%\"==\"0\" echo setup %errorlevel% user> \"%~dp0rekit-update-failed.txt\"\r\n") != std::string::npos);
+  EXPECT(rekit::windows_setup_script("C:\\s.exe", true, 1, "").find("echo setup %errorlevel% all>") != std::string::npos);
   // UTF-8 with cmd's code page set first: paths outside ASCII (and outside the OEM code page) read as written.
   EXPECT(s.rfind("@echo off\r\nchcp 65001 >nul\r\n", 0) == 0);
   const std::string jose = "C:\\Users\\Jos\xC3\xA9\\\xE4\xB8\x8B\xE8\xBD\xBD\\Demo-Setup.exe";

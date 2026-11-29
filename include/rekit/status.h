@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,12 @@ struct Status {
   // Optional (2026-11-26): the first `notes_once` of `notes` are shown once until they change (a launcher keeps what
   // it showed), the rest every time. 0 (left out): every note every time.
   int notes_once = 0;
+  // Optional (2026-11-28, G3): kServedUpdate when the program answers `--update --to <tag>` (rekit/sdl/update_serve.h),
+  // and, while an update it handed to its Setup or helper did not finish, what went wrong in a player's words
+  // ("The update did not finish."). Left out when 0 or empty; a status without them says nothing about an update
+  // (unknown, never failed), and an older launcher ignores both.
+  int update = 0;
+  std::string update_failed;
 };
 constexpr int kServedSetup = 1;
 // A game that also answers `--setup --shared` (its recipe lists Game::source_files; 2026-11-28) says 2: a launcher
@@ -42,6 +49,7 @@ constexpr int kServedShared = 2;
 // --write-dir DIR, and --ready-file FILE (FILE made at its first frame; FILE.status, when there, one line for the
 // player while it loads). A launcher passes them and may close at the first frame; without it, the game starts plain.
 constexpr int kPlayOptions = 1;
+constexpr int kServedUpdate = 1;
 
 std::string state_name(Status::State s);  // "missing", "ready", "incomplete"
 
@@ -76,5 +84,22 @@ struct SetupMessage {
 };
 std::string setup_message_json(const SetupMessage& m);
 bool parse_setup_message(const std::string& json, SetupMessage* out);
+
+// `game --update --to <tag>` (rekit/sdl/update_serve.h): one JSON object a line on stdout, `done` on the last.
+struct UpdateMessage {
+  bool done = false;
+  // Until then: the step ("download", "check", "backup", "install"), how far ("download": fraction and bytes got) and
+  // the words for the launcher's status line.
+  std::string step, words;
+  double fraction = 0;
+  uint64_t got = 0;
+  // Then: ok and `version` (the program is that version now), or ok and `pending` ("setup", "folder": the Setup or the
+  // helper finishes it once this process has ended; the launcher asks --status until the version is the tag's, or
+  // update_failed says why not); or not ok and `why` (a player's words), or `cancelled`.
+  bool ok = false, cancelled = false;
+  std::string version, pending, why;
+};
+std::string update_message_json(const UpdateMessage& m);
+bool parse_update_message(const std::string& json, UpdateMessage* out);
 
 }  // namespace rekit

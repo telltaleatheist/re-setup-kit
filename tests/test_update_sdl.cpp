@@ -3,16 +3,37 @@
 // (a folder and an AppImage; no restart), the finished update's count and the start-up check's rules.
 #include <SDL3/SDL.h>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#define UPD_DUP _dup
+#define UPD_DUP2 _dup2
+#define UPD_CLOSE _close
+#define UPD_FILENO _fileno
+#else
+#include <unistd.h>
+#define UPD_DUP dup
+#define UPD_DUP2 dup2
+#define UPD_CLOSE close
+#define UPD_FILENO fileno
+#endif
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "check.h"
 #include "rekit/manifest.h"
 #include "rekit/sdl/update.h"
+#include "rekit/sdl/update_serve.h"
+#include "rekit/status.h"
 #include "update_world.h"
 #if REKIT_HAVE_LIBARCHIVE
 #include "archive_maker.h"
@@ -300,3 +321,141 @@ TEST(update_sdl_setup_moves_only_old_defaults) {
   EXPECT(rekit::sdl::setup_move_dir(src, (home / "Program Files" / "Pirate's Moon Rebuild").string(), false).empty());
   fs::remove_all(home, ec);
 }
+
+namespace {
+struct Asked {
+  int exit = -1;
+  std::vector<rekit::UpdateMessage> steps;
+  rekit::UpdateMessage last;
+  int other = 0;  // stdout lines that are not messages
+};
+// serve_update with stdout in a file, its lines read back.
+Asked ask_update(const UpdateSource& src, rekit::InstallKind kind, const fs::path& user, const std::vector<std::string>& args) {
+  Asked a;
+  const fs::path out = fs::path(src.temp).parent_path() / "update-out.txt";
+  fs::create_directories(out.parent_path());
+  std::fflush(stdout);
+  const int keep = UPD_DUP(UPD_FILENO(stdout));
+  std::FILE* f = std::fopen(out.string().c_str(), "wb");
+  UPD_DUP2(UPD_FILENO(f), UPD_FILENO(stdout));
+  a.exit = rekit::sdl::serve_update(src, kind, user.string(), args);
+  std::fflush(stdout);
+  UPD_DUP2(keep, UPD_FILENO(stdout));
+  UPD_CLOSE(keep), std::fclose(f);
+  std::ifstream in(out);
+  for (std::string line; std::getline(in, line);) {
+    rekit::UpdateMessage m;
+    if (!rekit::parse_update_message(line, &m)) ++a.other;
+    else if (m.done) a.last = m;
+    else a.steps.push_back(m);
+  }
+  return a;
+}
+bool has_step(const Asked& a, const std::string& name) {
+  for (const rekit::UpdateMessage& m : a.steps)
+    if (m.step == name) return true;
+  return false;
+}
+}  // namespace
+
+// G3 (2026-11-28): `game --update --to <tag>`, the launcher asking a copy it did not install to update itself. The game
+// trusts only the tag: its own check must find that tag, newest and newer than itself; then UPDATE NOW's steps without
+// a restart, the note counted as the launcher's. A stale failure note from an earlier try is cleared first.
+TEST(update_serve_installs_the_asked_tag_only) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("serve", "Demo-{tag}.AppImage", "the new program");
+  const fs::path user = w.root / "user", app = w.root / "apps" / "Demo.AppImage";
+  put(app, "the old program"), put(user / "saves" / "one.sav", "progress");
+  w.src.target = app.string(), w.src.keep = {(user / "saves").string()};
+  w.src.no_restart = false;  // --update itself stops the restart
+  EXPECT(rekit::sdl::serves_update({"--update", "--to", "v1.4.0"}) && !rekit::sdl::serves_update({"--setup"}));
+  EXPECT(rekit::sdl::served_update(w.src) == rekit::kServedUpdate && rekit::sdl::served_update(UpdateSource{}) == 0);
+  // Refused: no tag, a tag that is not the newest, a development build. Nothing changes.
+  Asked a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to"});
+  EXPECT(a.exit == 2 && a.last.done && !a.last.ok && !a.last.why.empty() && a.other == 0);
+  a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to", "v1.3.0"});
+  EXPECT(a.exit == 2 && a.last.why.find("not the newest") != std::string::npos && read(app) == "the old program");
+  a = ask_update(w.src, rekit::InstallKind::kDevelopment, user, {"--to", "v1.4.0"});
+  EXPECT(a.exit == 2 && read(app) == "the old program");
+  UpdateSource current = w.src;
+  current.recipe.tag = "v1.4.0";
+  a = ask_update(current, rekit::InstallKind::kAppImage, user, {"--to", "v1.4.0"});
+  EXPECT(a.exit == 2 && a.last.why.find("up to date") != std::string::npos);
+#if !defined(_WIN32)  // on Windows the install hands over to the kit's helper (update_setup_script_records_...)
+  // A stale failure note, then the asked tag: installed, no restart, the version on the last line.
+  const fs::path stale = w.root / "temp" / "rekit-update-demo" / rekit::kUpdateFailedName;
+  put(stale, "setup 1 all\n");
+  EXPECT(rekit::sdl::update_failed_words(w.src) != "");
+  a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to", "v1.4.0"});
+  EXPECT(a.exit == 0 && a.last.ok && a.last.version == "1.4.0" && a.last.pending.empty() && a.other == 0);
+  EXPECT(has_step(a, "check") && has_step(a, "download") && has_step(a, "backup") && has_step(a, "install"));
+  EXPECT(read(app) == "the new program" && !fs::exists(stale) && rekit::sdl::update_failed_words(w.src).empty());
+  EXPECT(read(user / rekit::kUpdateNoteName).find("agent=launcher") != std::string::npos);
+  EXPECT(read(user / rekit::kUpdateLogName).find("--update: 1.4.0") != std::string::npos);
+  // Counted once by the next start, as the launcher's.
+  const fs::path args = w.root / "curl-args.txt";
+  env.set("REKIT_CURL_ARGS_TO", args.string().c_str());
+  UpdateSource after = w.src;
+  after.recipe.tag = "v1.4.0";
+  rekit::sdl::report_finished_update(after, user.string());
+  EXPECT(read(args).find("kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=launcher&src=mirror") != std::string::npos);
+#endif
+}
+
+// What a failure note says, in a player's words (the code stays in the log): the launcher shows these from --status.
+TEST(update_failed_words_for_each_note) {
+  using rekit::sdl::update_failed_words_for;
+  EXPECT(update_failed_words_for("setup 1223 user").find("not allowed to run") != std::string::npos);
+  EXPECT(update_failed_words_for("setup 1 all").find("not allowed to run") != std::string::npos);
+  EXPECT(update_failed_words_for("setup 1 user") == "The update did not finish.");
+  EXPECT(update_failed_words_for("setup 5 all") == "The update was canceled.");
+  EXPECT(update_failed_words_for("setup -1073741510 user") == "The update did not finish.");
+  EXPECT(update_failed_words_for("The update was not put in place: the old copy could not be moved aside or replaced.")
+             .rfind("The update did not finish", 0) == 0);
+  for (const std::string& s : {update_failed_words_for("setup 1223 all"), update_failed_words_for("setup 3 user")})
+    EXPECT(s.find("1223") == std::string::npos && s.find(" 3") == std::string::npos);
+  // Read only, and "" with none.
+  World w("failed-words", "Demo-{tag}.AppImage", "x");
+  EXPECT(rekit::sdl::update_failed_words(w.src).empty());
+  const fs::path note = w.root / "temp" / "rekit-update-demo" / rekit::kUpdateFailedName;
+  put(note, "setup 2 user\r\n");
+  std::string detail;
+  EXPECT(rekit::sdl::update_failed_words(w.src, &detail) == "The update was canceled." && detail == "setup 2 user" && fs::exists(note));
+}
+
+#if defined(_WIN32)
+// The Setup script's failure path, run for real with a stand-in Setup (this program, copied, ending with the code
+// asked for): a non-zero end (a declined permission prompt ends the Setup so) leaves "setup <code> <scope>" beside the
+// script; a Setup that ends well leaves nothing.
+TEST(update_setup_script_records_a_setup_that_did_not_finish) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-sdl" / "setup-script";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  wchar_t self[MAX_PATH];
+  GetModuleFileNameW(nullptr, self, MAX_PATH);
+  for (const auto& [code, all, want] : {std::tuple<int, bool, std::string>{1, true, "setup 1 all"}, {1223, false, "setup 1223 user"}, {0, false, ""}}) {
+    const fs::path setup = dir / "Demo-Setup.exe", script = dir / "rekit-update.cmd", note = dir / rekit::kUpdateFailedName;
+    fs::remove(note);
+    fs::copy_file(self, setup, fs::copy_options::overwrite_existing);
+    const std::u8string su = setup.u8string();
+    // pid 3: never a process's (Windows' ids are multiples of 4), so the script does not wait.
+    std::ofstream(script, std::ios::binary) << rekit::windows_setup_script(std::string(su.begin(), su.end()), all, 3, "");
+    _putenv_s("REKIT_STAND_IN_SETUP_EXIT", std::to_string(code).c_str());
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "REKIT_STAND_IN_SETUP_EXIT", std::to_string(code).c_str(), true);
+    const std::u8string sc = script.u8string();
+    const std::string cmd_script(sc.begin(), sc.end());
+    const char* argv[] = {"C:\\Windows\\System32\\cmd.exe", "/d", "/c", cmd_script.c_str(), nullptr};
+    SDL_Process* p = SDL_CreateProcess(argv, false);
+    int exit = -1;
+    EXPECT(p && SDL_WaitProcess(p, true, &exit));
+    if (p) SDL_DestroyProcess(p);
+    _putenv_s("REKIT_STAND_IN_SETUP_EXIT", "");
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "REKIT_STAND_IN_SETUP_EXIT");
+    std::string said = read(note);
+    while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) said.pop_back();
+    std::printf("  setup ended %d: note \"%s\"\n", code, said.c_str());
+    EXPECT(said == want && !fs::exists(setup));  // the script removes the Setup it ran
+  }
+}
+#endif

@@ -183,6 +183,8 @@ std::string status_json(const Status& s) {
   if (!s.user.empty()) o += ", \"user\": " + quoted(s.user);
   if (s.play) o += ", \"play\": " + std::to_string(s.play);
   if (s.notes_once > 0 && !s.notes.empty()) o += ", \"notes_once\": " + std::to_string(std::min<size_t>(static_cast<size_t>(s.notes_once), s.notes.size()));
+  if (s.update) o += ", \"update\": " + std::to_string(s.update);
+  if (!s.update_failed.empty()) o += ", \"update_failed\": " + quoted(s.update_failed);
   return o + "}";
 }
 
@@ -228,6 +230,47 @@ bool parse_setup_message(const std::string& json, SetupMessage* out) {
   return true;
 }
 
+std::string update_message_json(const UpdateMessage& m) {
+  std::string o = std::string("{\"done\": ") + (m.done ? "true" : "false");
+  if (!m.done) {
+    char f[48];  // "0.420000": written by hand, so no locale's comma
+    const long long millionths = static_cast<long long>(std::min(1.0, std::max(0.0, m.fraction)) * 1000000.0 + 0.5);
+    std::snprintf(f, sizeof f, "%lld.%06lld", millionths / 1000000, millionths % 1000000);
+    o += ", \"step\": " + quoted(m.step) + ", \"fraction\": " + f;
+    if (m.got) o += ", \"got\": " + std::to_string(m.got);
+    if (!m.words.empty()) o += ", \"words\": " + quoted(m.words);
+    return o + "}";
+  }
+  o += std::string(", \"ok\": ") + (m.ok ? "true" : "false");
+  if (m.cancelled) o += ", \"cancelled\": true";
+  for (const auto& [key, v] : {std::pair<const char*, const std::string*>{"version", &m.version}, {"pending", &m.pending}, {"why", &m.why}})
+    if (!v->empty()) o += std::string(", \"") + key + "\": " + quoted(*v);
+  return o + "}";
+}
+
+bool parse_update_message(const std::string& json, UpdateMessage* out) {
+  Reader r(json);
+  r.ws();
+  if (r.i >= json.size() || json[r.i] != '{' || !r.value("", 0)) return false;
+  r.ws();
+  if (r.i != json.size() || !r.scalars.count("done")) return false;
+  UpdateMessage m;
+  m.done = r.scalars["done"] == "true", m.ok = r.scalars["ok"] == "true", m.cancelled = r.scalars["cancelled"] == "true";
+  m.step = r.scalars["step"], m.words = r.scalars["words"], m.version = r.scalars["version"], m.pending = r.scalars["pending"];
+  m.why = r.scalars["why"];
+  const std::string f = r.scalars["fraction"];  // "0.42": read by hand, as written
+  const size_t dot = f.find('.');
+  double frac = std::atoi(f.substr(0, dot).c_str());
+  if (dot != std::string::npos) {
+    double scale = 0.1;
+    for (size_t i = dot + 1; i < f.size() && i < dot + 10 && f[i] >= '0' && f[i] <= '9'; ++i, scale /= 10) frac += (f[i] - '0') * scale;
+  }
+  m.fraction = std::min(1.0, std::max(0.0, frac));
+  m.got = std::strtoull(r.scalars["got"].c_str(), nullptr, 10);
+  *out = m;
+  return true;
+}
+
 bool parse_status(const std::string& json, Status* out, std::string* error) {
   Reader r(json);
   auto bad = [&](const std::string& why) {
@@ -256,6 +299,7 @@ bool parse_status(const std::string& json, Status* out, std::string* error) {
   s.lacks = r.lists["files.lacks"];
   // Within the notes there are: a game's larger number, or a negative one, read as the notes it has, or none.
   s.notes_once = std::max(0, std::min(std::atoi(get("notes_once").c_str()), static_cast<int>(s.notes.size())));
+  s.update = std::max(0, std::atoi(get("update").c_str())), s.update_failed = get("update_failed");
   *out = s;
   return true;
 }

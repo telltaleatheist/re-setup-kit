@@ -92,7 +92,7 @@ if(TARGET SDL3::SDL3)
     kit_font_body "${CMAKE_CURRENT_SOURCE_DIR}/assets/SairaCondensed-Medium.ttf"
     kit_click_wav "${CMAKE_CURRENT_SOURCE_DIR}/assets/click.wav"
     kit_hover_wav "${CMAKE_CURRENT_SOURCE_DIR}/assets/hover.wav")
-  add_library(rekit_sdl STATIC src/sdl/child.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp "${REKIT_ASSETS_CPP}")
+  add_library(rekit_sdl STATIC src/sdl/child.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp "${REKIT_ASSETS_CPP}")
   target_include_directories(rekit_sdl PRIVATE src/sdl)
   # What a game's package must ship beside its program for rekit_sdl: the built-in fonts' licence (OFL). A game's
   # packaging copies every file in this list, so all games ship the same notices (THIRD-PARTY.md).

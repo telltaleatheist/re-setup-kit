@@ -16,6 +16,7 @@
 #endif
 
 #include "rekit/status.h"
+#include "serve_cancel.h"
 #include "setup_ops.h"
 
 namespace fs = std::filesystem;
@@ -26,31 +27,6 @@ namespace {
 void send(const SetupMessage& m) {
   std::fputs((setup_message_json(m) + "\n").c_str(), stdout);
   std::fflush(stdout);
-}
-
-// A "cancel" line on stdin. Read by its descriptor on a thread of its own, left waiting at the exit (stdio's locks
-// would hold the exit up); the flag outlives it.
-std::shared_ptr<std::atomic<bool>> watch_cancel() {
-  auto stop = std::make_shared<std::atomic<bool>>(false);
-  std::thread([stop] {
-    std::string line;
-    char c;
-    for (;;) {
-#if defined(_WIN32)
-      const int n = _read(0, &c, 1);
-#else
-      const ssize_t n = ::read(0, &c, 1);
-#endif
-      if (n <= 0) return;  // closed: whoever asked may be gone, the work goes on
-      if (c != '\n' && c != '\r') {
-        if (line.size() < 64) line += c;
-        continue;
-      }
-      if (line == "cancel") return void(*stop = true);
-      line.clear();
-    }
-  }).detach();
-  return stop;
 }
 
 // A verb this kit answers, with its pick where it takes one.
