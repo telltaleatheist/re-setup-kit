@@ -875,11 +875,17 @@ moves into the family folder. The old defaults:
     `mw3.cfg` `install=`, a kit game's setup record) and the launcher's. The
     launcher re-reads the game's `--status` `where` at its next look and saves
     that. It never keeps pointing at the old folder.
-  - The kit's `move_user_install(from, to, owned)` (`rekit/game_location.h`)
-    does the move; the game says what it owns (`owned`) and repoints its own
-    record after. A stopped copy leaves `<to>.part` holding
-    `rekit-move-part.txt`, which the next start clears; anything else by that
-    name is left alone and the files are read where they are.
+  - The kit's `move_user_install(from, to, owned, remembered)`
+    (`rekit/game_location.h`) does the move. The game says what it owns
+    (`owned`) and which copy its record names (`remembered`: a player who
+    chose another copy since keeps theirs, nothing moved), then repoints its
+    record and marks L. Only another disk turns a refused rename into a copy;
+    a file held open or no rights moves nothing. The copy's files are made
+    writable (a CD's are read-only), and removals clear read-only first. A
+    stopped copy leaves `<to>.part` holding `rekit-move-part.txt`, which the
+    next start clears; a `to` still holding it is a finished copy, completed
+    then. Anything else by that name is left alone and the files are read
+    where they are.
 
 ### A player's own copy is read where it is
 

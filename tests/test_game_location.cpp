@@ -269,32 +269,32 @@ TEST(move_user_install_moves_once) {
   // One disk: a rename.
   fs::path from = base / "a" / "user" / "install", to = base / "a" / "L" / "install";
   fill(from);
-  rekit::InstallMove m = rekit::move_user_install(from.string(), to.string(), owned);
+  rekit::InstallMove m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(m.moved && whole(to) && !fs::exists(from) && m.why.find("moved") != std::string::npos);
   // Again: nothing to move.
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(!m.moved && whole(to));
   // A player's own copy (no mark): read where it is.
   from = base / "b" / "user" / "install", to = base / "b" / "L" / "install";
   fill(from);
   fs::remove(from / "mw3-install.txt");
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(!m.moved && fs::exists(from / "Mech3.exe") && !fs::exists(to) && m.why.find("not the game's own") != std::string::npos);
   // L/install already holding files: never onto them.
   from = base / "c" / "user" / "install", to = base / "c" / "L" / "install";
   fill(from), put(to / "other.txt", "someone's");
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(!m.moved && whole(from) && read(to / "other.txt") == "someone's");
   // An empty L/install (an all-users Setup makes one): moved into.
   from = base / "d" / "user" / "install", to = base / "d" / "L" / "install";
   fill(from), fs::create_directories(to);
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(m.moved && whole(to) && !fs::exists(from));
   // Another disk: copied, checked, the old copy removed, no .part left.
   env.set("REKIT_MOVE_COPY", "1");
   from = base / "e" / "user" / "install", to = base / "e" / "L" / "install";
   fill(from);
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   std::printf("  copy: %s\n", m.why.c_str());
   EXPECT(m.moved && whole(to) && fs::exists(to / "mw3-install.txt") && !fs::exists(from) && !fs::exists(to.string() + ".part") &&
          !fs::exists(to / rekit::kMovePartMark));
@@ -302,20 +302,54 @@ TEST(move_user_install_moves_once) {
   env.set("REKIT_MOVE_FREE", "1000");
   from = base / "f" / "user" / "install", to = base / "f" / "L" / "install";
   fill(from);
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   std::printf("  room: %s\n", m.why.c_str());
   EXPECT(!m.moved && whole(from) && !fs::exists(to) && !fs::exists(to.string() + ".part") && m.why.find("not enough room") != std::string::npos);
   env.set("REKIT_MOVE_FREE", "");
   // A stopped move's .part (its mark): cleared, then the move.
   from = base / "g" / "user" / "install", to = base / "g" / "L" / "install";
   fill(from), put(fs::path(to.string() + ".part") / rekit::kMovePartMark, "x"), put(fs::path(to.string() + ".part") / "half.bin", "half");
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(m.moved && whole(to) && !fs::exists(to / "half.bin") && !fs::exists(to.string() + ".part"));
   // Something else named <to>.part: left alone, nothing moved.
   from = base / "h" / "user" / "install", to = base / "h" / "L" / "install";
   fill(from), put(fs::path(to.string() + ".part") / "mine.txt", "a player's");
-  m = rekit::move_user_install(from.string(), to.string(), owned);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(!m.moved && whole(from) && read(fs::path(to.string() + ".part") / "mine.txt") == "a player's");
+  // The copy in use (`remembered`): another one chosen since, nothing moved; `from` itself (any spelling), moved.
+  env.set("REKIT_MOVE_COPY", "");
+  from = base / "k" / "user" / "install", to = base / "k" / "L" / "install";
+  fill(from);
+  m = rekit::move_user_install(from.string(), to.string(), owned, (base / "k" / "MicroProse" / "MechWarrior 3").string());
+  EXPECT(!m.moved && whole(from) && !fs::exists(to) && m.why.find("nothing moved") != std::string::npos);
+  m = rekit::move_user_install(from.string(), to.string(), owned, from.string() + "/");
+  EXPECT(m.moved && whole(to) && !fs::exists(from));
+#if !defined(_WIN32)
+  // A rename refused for no rights (not another disk): nothing moved, nothing copied.
+  from = base / "l" / "user" / "install", to = base / "l" / "L" / "install";
+  fill(from);
+  fs::permissions(from.parent_path(), fs::perms::owner_write, fs::perm_options::remove);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  fs::permissions(from.parent_path(), fs::perms::owner_write, fs::perm_options::add);
+  std::printf("  refused: %s\n", m.why.c_str());
+  EXPECT(!m.moved && whole(from) && !fs::exists(to) && !fs::exists(to.string() + ".part") && m.why.find("could not be moved") != std::string::npos);
+#endif
+  // A move stopped after its copy was put in place, before its mark went: finished, the old copy removed.
+  from = base / "m" / "user" / "install", to = base / "m" / "L" / "install";
+  fill(from), fill(to), put(to / rekit::kMovePartMark, "x");
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  EXPECT(m.moved && whole(to) && !fs::exists(to / rekit::kMovePartMark) && !fs::exists(from) && m.why.find("finished") != std::string::npos);
+  // Read-only files and folders (a CD's copy) across disks: moved, the copy writable, the old one removed.
+  env.set("REKIT_MOVE_COPY", "1");
+  from = base / "n" / "user" / "install", to = base / "n" / "L" / "install";
+  fill(from);
+  fs::permissions(from / "Mech3.exe", fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read);
+  fs::permissions(from / "zbd" / "c1", fs::perms::owner_read | fs::perms::owner_exec);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  std::printf("  read-only: %s\n", m.why.c_str());
+  EXPECT(m.moved && whole(to) && !fs::exists(from) &&
+         (fs::status(to / "Mech3.exe").permissions() & fs::perms::owner_write) != fs::perms::none);
+  if (fs::exists(from / "zbd" / "c1")) fs::permissions(from / "zbd" / "c1", fs::perms::owner_all);  // the test's own cleanup
   // Links (a junction on Windows, a symlink here): never followed. A from that is itself a link is refused, the folder it
   // points at untouched; a link inside, met by a copy, is neither copied nor followed, and what it points at survives.
   const fs::path real = base / "i" / "real", outside = base / "i" / "outside";
@@ -324,12 +358,12 @@ TEST(move_user_install_moves_once) {
   fs::create_directories(from.parent_path());
   fs::create_directory_symlink(real, from, ec);
   if (!ec) {
-    m = rekit::move_user_install(from.string(), to.string(), owned);
+    m = rekit::move_user_install(from.string(), to.string(), owned, "");
     EXPECT(!m.moved && whole(real) && !fs::exists(to) && m.why.find("a link") != std::string::npos);
     from = base / "j" / "user" / "install", to = base / "j" / "L" / "install";
     fill(from);
     fs::create_directory_symlink(outside, from / "elsewhere", ec);
-    m = rekit::move_user_install(from.string(), to.string(), owned);  // REKIT_MOVE_COPY is still set: the copy
+    m = rekit::move_user_install(from.string(), to.string(), owned, "");  // REKIT_MOVE_COPY is still set: the copy
     std::printf("  links: %s\n", m.why.c_str());
     EXPECT(m.moved && whole(to) && !fs::exists(to / "elsewhere") && !fs::exists(from) &&
            read(outside / "keep.txt") == "a player's" && m.why.find("1 links inside not copied") != std::string::npos);

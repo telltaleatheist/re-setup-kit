@@ -164,12 +164,14 @@ bool walk_files(const fs::path& dir, const fs::path& rel, std::vector<std::pair<
 }
 
 // `dir` and what is in it removed, a link inside removed as a link (never what it points at).
+void writable(const fs::path& p);
 void remove_tree(const fs::path& dir, std::error_code& ec) {
   std::error_code e;
+  writable(dir);  // a read-only folder's entries can't go (POSIX); a read-only file can't on Windows
   for (fs::directory_iterator it(dir, e), end; !e && it != end; it.increment(e)) {
     const fs::path p = it->path();
     if (!is_link(p) && it->is_directory(e)) remove_tree(p, ec);
-    else if (!fs::remove(p, e) || e) ec = e ? e : std::make_error_code(std::errc::io_error);
+    else if (writable(p), !fs::remove(p, e) || e) ec = e ? e : std::make_error_code(std::errc::io_error);
   }
   if (e) ec = e;
   fs::remove(dir, e);
@@ -177,14 +179,52 @@ void remove_tree(const fs::path& dir, std::error_code& ec) {
 }
 }  // namespace
 
-InstallMove move_user_install(const std::string& from, const std::string& to, const std::function<bool(const std::string&)>& owned) {
+namespace {
+// A file or folder made writable (a CD's or an ISO's copy keeps its read-only attribute): removable on Windows, and a
+// later update can write over it.
+void writable(const fs::path& p) {
+  std::error_code ec;
+  fs::permissions(p, fs::perms::owner_write, fs::perm_options::add | fs::perm_options::nofollow, ec);
+}
+// A rename refused only because `to` is on another disk (EXDEV; Windows' ERROR_NOT_SAME_DEVICE).
+bool other_disk(const std::error_code& ec) {
+  if (ec == std::errc::cross_device_link) return true;
+#if defined(_WIN32)
+  if (ec.category() == std::system_category() && ec.value() == ERROR_NOT_SAME_DEVICE) return true;
+#endif
+  return false;
+}
+bool same_place(const std::string& a, const fs::path& b) {
+  std::error_code ec;
+  if (fs::exists(a, ec) && fs::exists(b, ec)) return fs::equivalent(a, b, ec);
+  return fs::path(a).lexically_normal() == b.lexically_normal() || fs::path(a).lexically_normal() == (b / "").lexically_normal();
+}
+}  // namespace
+
+InstallMove move_user_install(const std::string& from, const std::string& to, const std::function<bool(const std::string&)>& owned,
+                              const std::string& remembered) {
   InstallMove r;
   std::error_code ec;
   const fs::path f(from), t(to), part = fs::path(to + ".part");
-  if (from.empty() || to.empty() || !fs::is_directory(f, ec)) return r.why = "no game files in " + from + " to move", r;
+  if (from.empty() || to.empty()) return r.why = "no game files to move", r;
+  // A copy put in place by a move stopped before its mark went (the mark goes last): finished now, the old copy removed
+  // when it is still the game's own one in use.
+  if (!is_link(t) && fs::is_regular_file(t / kMovePartMark, ec)) {
+    fs::remove(t / kMovePartMark, ec);
+    r.why = "an earlier move into " + to + " finished";
+    if (fs::is_directory(f, ec) && !is_link(f) && owned && owned(from) && (remembered.empty() || same_place(remembered, f))) {
+      remove_tree(f, ec);
+      r.moved = true;
+      r.why += ec ? ", but the old copy could not be removed: delete " + from + " by hand" : ", the old copy removed";
+    }
+    return r;
+  }
+  if (!fs::is_directory(f, ec)) return r.why = "no game files in " + from + " to move", r;
   if (fs::exists(t, ec) && fs::equivalent(f, t, ec)) return r.why = "the game files are already in " + to, r;
   if (is_link(f)) return r.why = from + " is a link to somewhere else: the game files are read where they are", r;
   if (!owned || !owned(from)) return r.why = from + " is not the game's own copy: read where it is", r;
+  if (!remembered.empty() && !same_place(remembered, f))  // the player chose another copy since: nothing behind their back
+    return r.why = "the game uses " + remembered + ", not " + from + ": nothing moved", r;
   if (fs::exists(t, ec) && !(fs::is_directory(t, ec) && fs::is_empty(t, ec)))
     return r.why = to + " already holds files: the game files stay in " + from, r;
   fs::create_directories(t.parent_path(), ec);
@@ -195,12 +235,15 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
     if (ec) return r.why = "a stopped move's " + part.string() + " could not be cleared: the game files stay in " + from, r;
   }
   if (fs::is_directory(t, ec)) fs::remove(t, ec);  // empty: Windows renames onto no folder, even an empty one
-  const bool force_copy = std::getenv("RE_KIT_TEST") && std::getenv("REKIT_MOVE_COPY");  // checks: another disk
+  const char* copy_check = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_COPY") : nullptr;  // checks: another disk
+  const bool force_copy = copy_check && *copy_check;
   if (!force_copy) {
     fs::rename(f, t, ec);
     if (!ec) return r.moved = true, r.why = "the game files moved from " + from + " to " + to, r;
+    // Only another disk is copied across; any other refusal (a file held open, no rights) moves nothing.
+    if (!other_disk(ec)) return r.why = from + " could not be moved (" + ec.message() + "): the game files are read where they are", r;
   }
-  // Another disk (or a rename refused): a copy, a check, then a removal. Links inside are not copied (nor followed).
+  // Another disk: a copy, a check, then a removal. Links inside are not copied (nor followed).
   uintmax_t need = 0;
   std::vector<std::pair<fs::path, uintmax_t>> files;
   int links = 0;
@@ -225,11 +268,12 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
     fs::create_directories((part / rel).parent_path(), ec);
     if (!ec) fs::copy_file(f / rel, part / rel, fs::copy_options::overwrite_existing, ec);
     if (ec) return give_up("could not copy " + rel.string() + " (" + ec.message() + ")");
+    writable(part / rel);
     if (fs::file_size(part / rel, ec) != size || ec) return give_up(rel.string() + " did not copy whole");
   }
-  fs::remove(part / kMovePartMark, ec);
-  fs::rename(part, t, ec);
+  fs::rename(part, t, ec);  // the mark goes with it, and only then away: a stop between is finished by the next start
   if (ec) return give_up("could not put the copy in place (" + ec.message() + ")");
+  fs::remove(t / kMovePartMark, ec);
   r.moved = true;
   if (is_link(f)) ec = std::make_error_code(std::errc::operation_not_permitted);  // changed since it was looked at
   else remove_tree(f, ec);
