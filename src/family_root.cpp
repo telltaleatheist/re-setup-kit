@@ -6,8 +6,18 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <vector>
 
 #include "rekit/family_folder.h"
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shlobj.h>
+#else
+#include <pwd.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -57,17 +67,63 @@ bool can_write_or_make(const std::string& dir) {
   return !p.empty() && writable_dir(p);
 }
 
-std::string family_settings_root() {
+std::string user_data_base() {
 #if defined(_WIN32)
-  const std::string base = env("APPDATA");
-#elif defined(__APPLE__)
-  const std::string home = env("HOME");
-  const std::string base = home.empty() ? "" : home + "/Library/Application Support";
+  std::string base = env("APPDATA");
+  if (base.empty()) {
+    PWSTR w = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &w)) && w) base = fs::path(w).string();
+    CoTaskMemFree(w);
+  }
+  return base;
 #else
-  std::string base = env("XDG_DATA_HOME");
-  if (base.empty() && !env("HOME").empty()) base = env("HOME") + "/.local/share";
+  std::string home = env("HOME");
+  if (home.empty())
+    if (const passwd* pw = getpwuid(getuid()); pw && pw->pw_dir && *pw->pw_dir) home = pw->pw_dir;
+#if defined(__APPLE__)
+  return home.empty() ? std::string() : home + "/Library/Application Support";
+#else
+  const std::string xdg = env("XDG_DATA_HOME");
+  if (!xdg.empty()) return xdg;
+  return home.empty() ? std::string() : home + "/.local/share";
 #endif
+#endif
+}
+
+std::string family_settings_root() {
+  const std::string base = user_data_base();
   return base.empty() ? std::string() : (fs::path(base) / kFamilyOrg).string();
+}
+
+std::string fallback_data_folder(const std::string& game, const std::string& program_dir, std::string* why) {
+  std::vector<std::string> tried;
+  auto made = [&](const fs::path& dir) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (writable_dir(dir)) return true;
+    tried.push_back(dir.string());
+    return false;
+  };
+  const std::string base = user_data_base();
+  if (!base.empty() && made(fs::path(base) / kFamilyOrg / game)) {
+    if (why) *why = "the system named no folder for the game's settings and saves; using " +
+                    (fs::path(base) / kFamilyOrg / game).string();
+    return (fs::path(base) / kFamilyOrg / game).string();
+  }
+  if (!program_dir.empty() && made(fs::path(program_dir) / "user-data")) {
+    if (why) *why = "the system named no folder for the game's settings and saves" +
+                    std::string(base.empty() ? "" : ", and " + tried.front() + " cannot be made or written") +
+                    "; using " + (fs::path(program_dir) / "user-data").string() + " beside the program";
+    return (fs::path(program_dir) / "user-data").string();
+  }
+  if (why) {
+    std::string list;
+    for (const std::string& t : tried) list += (list.empty() ? "" : ", and ") + t;
+    *why = list.empty() ? "the system names no folder for the game's settings and saves, and no other could be named"
+                        : "the system names no folder for the game's settings and saves, and " + list +
+                              " cannot be made or written";
+  }
+  return std::string();
 }
 
 std::string family_root_record_path() {

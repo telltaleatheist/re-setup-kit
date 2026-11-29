@@ -40,7 +40,7 @@ set_target_properties(rekit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # third_party: miniz's inflate (tinfl), public for a game that inflates too.
 target_include_directories(rekit PUBLIC include third_party)
 if(WIN32)
-  target_link_libraries(rekit PUBLIC advapi32)  # the install search reads the registry
+  target_link_libraries(rekit PUBLIC advapi32 shell32 ole32)  # the install search reads the registry; user_data_base
 endif()
 set_source_files_properties(third_party/miniz/miniz_tinfl.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
 

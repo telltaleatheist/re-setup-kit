@@ -16,9 +16,18 @@ struct FamilyRoot {
   std::string at;     // an ISO date
 };
 
-// The family's settings folder, the parent of every game's user folder: %APPDATA%\BattleTech, ~/Library/Application
-// Support/BattleTech, ${XDG_DATA_HOME:-~/.local/share}/BattleTech ("" when the environment names no home).
+// The per-user data folder SDL_GetPrefPath builds on: %APPDATA% (else the account's Roaming folder), ~/Library/
+// Application Support, ${XDG_DATA_HOME:-~/.local/share} (an empty XDG_DATA_HOME as unset). An empty HOME is taken
+// from the account (getpwuid). "" when none can be named.
+std::string user_data_base();
+
+// The family's settings folder, the parent of every game's user folder: user_data_base()/BattleTech ("" without one).
 std::string family_settings_root();
+
+// A game's user folder when SDL_GetPrefPath names none (2026-11-29: XDG_DATA_HOME set but empty, no HOME):
+// user_data_base()/BattleTech/<game>, else <program_dir>/user-data, the first that can be made and written, made.
+// `why` says what was used and why (to log); "" when neither can be (`why` names each folder tried).
+std::string fallback_data_folder(const std::string& game, const std::string& program_dir, std::string* why);
 std::string family_root_record_path();  // family_settings_root()/battletech-root.txt
 
 // The record's UTF-8 key=value lines (split at the first '='; unknown keys ignored); false without a root.

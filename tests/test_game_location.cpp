@@ -7,6 +7,9 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 #include "check.h"
 #include "rekit/family_root.h"
@@ -450,4 +453,47 @@ TEST(move_user_install_moves_once) {
            read(outside / "keep.txt") == "a player's" && m.why.find("1 links inside not copied") != std::string::npos);
   }
   fs::remove_all(base, ec);
+}
+
+// SDL_GetPrefPath names no folder when XDG_DATA_HOME is set but empty, or there is no HOME (2026-11-29): the user
+// data base takes the platform's default instead (an empty XDG_DATA_HOME as unset, the account's home for an empty
+// HOME), and a game's fallback folder is made there, else beside the program, else none, each folder tried said.
+TEST(user_data_base_and_the_fallback_folder) {
+  const fs::path d = fresh("user_data_base"), home = d / "home", prog = d / "prog";
+  ProcessEnv env;
+  own_home(env, home);
+  fs::create_directories(prog);
+#if defined(_WIN32)
+  EXPECT(rekit::user_data_base() == (home / "Roaming").string());
+  const fs::path base = home / "Roaming";
+#elif defined(__APPLE__)
+  const fs::path base = home / "Library" / "Application Support";
+#else
+  EXPECT(rekit::user_data_base() == (home / "share").string());
+  env.set("XDG_DATA_HOME", "");
+  const fs::path base = home / ".local" / "share";
+#endif
+  EXPECT(rekit::user_data_base() == base.string());
+  EXPECT(rekit::family_settings_root() == (base / "BattleTech").string());
+  std::string why;
+  const fs::path want = base / "BattleTech" / "Test Game";
+  EXPECT(rekit::fallback_data_folder("Test Game", prog.string(), &why) == want.string() && fs::is_directory(want));
+  EXPECT(why.find("using " + want.string()) != std::string::npos);
+#if !defined(_WIN32)
+  if (geteuid() != 0) {  // root writes anywhere
+    fs::permissions(want, fs::perms::owner_read | fs::perms::owner_exec);  // there, but not writable
+    EXPECT(rekit::fallback_data_folder("Test Game", prog.string(), &why) == (prog / "user-data").string());
+    EXPECT(why.find(want.string() + " cannot be made or written") != std::string::npos &&
+           why.find("beside the program") != std::string::npos);
+    fs::remove(prog / "user-data");
+    fs::permissions(prog, fs::perms::owner_read | fs::perms::owner_exec);
+    EXPECT(rekit::fallback_data_folder("Test Game", prog.string(), &why).empty());
+    EXPECT(why.find(want.string()) != std::string::npos && why.find((prog / "user-data").string()) != std::string::npos);
+    fs::permissions(prog, fs::perms::owner_all);
+    fs::permissions(want, fs::perms::owner_all);
+  }
+  env.set("HOME", "");  // the account's home, only named here (nothing made there)
+  const std::string named = rekit::user_data_base();
+  EXPECT(!named.empty() && named.front() == '/');
+#endif
 }
