@@ -180,6 +180,8 @@ bool extract_appimage(const std::string& file, const std::string& to, const std:
 // The folder script's failure path leaves its reason in this file beside the script (the kit's update folder); the
 // next start logs it with the "did not finish" notice and removes it.
 inline constexpr const char* kUpdateFailedName = "rekit-update-failed.txt";
+// The Windows helper's script, in the same folder; it removes itself last, whatever happened (finished or not).
+inline constexpr const char* kUpdateScriptName = "rekit-update.cmd";
 // The Setup script's failure path (2026-11-28, G3): a Setup that ends with any code but 0 (a declined permission prompt,
 // a cancel, a failure) leaves "setup <code> all|user" in that file, read by update_failed_words for the player.
 // `dir`: the Setup's /DIR (an old-default copy moving into the family folder; "" the registered folder).

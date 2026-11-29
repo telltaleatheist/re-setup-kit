@@ -380,7 +380,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
         script = windows_setup_script(u8(fs::path(file)), all, own_pid(), src.no_restart ? "" : u8(again), move.empty() ? "" : u8(fs::path(move)));
       }
       if (script.empty()) return r.words = "This copy's path has a character the updater can't carry (% or \").", r;
-      const fs::path cmd_file = fs::path(dir) / "rekit-update.cmd";
+      const fs::path cmd_file = fs::path(dir) / kUpdateScriptName;
       std::ofstream(cmd_file, std::ios::binary | std::ios::trunc) << script;
       const char* root = SDL_getenv("SystemRoot");
       const std::string cmd = std::string(root && *root ? root : "C:\\Windows") + "\\System32\\cmd.exe";  // SDL's UTF-8

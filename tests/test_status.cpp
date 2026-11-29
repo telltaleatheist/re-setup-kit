@@ -98,7 +98,8 @@ TEST(status_update_fields) {
   EXPECT(rekit::parse_update_message(rekit::update_message_json(m), &r) && !r.done && r.step == "download" && r.got == 123456 &&
          r.fraction > 0.419 && r.fraction < 0.421 && r.words == m.words);
   rekit::UpdateMessage d;
-  d.done = true, d.ok = true, d.pending = "setup";
-  EXPECT(rekit::parse_update_message(rekit::update_message_json(d), &r) && r.done && r.ok && r.pending == "setup" && r.version.empty());
+  d.done = true, d.ok = true, d.pending = "setup", d.helper = "C:/Users/Zoë/AppData/Local/Temp/rekit-update-demo/rekit-update.cmd";
+  EXPECT(rekit::parse_update_message(rekit::update_message_json(d), &r) && r.done && r.ok && r.pending == "setup" && r.version.empty() &&
+         r.helper == d.helper);
   EXPECT(!rekit::parse_update_message("{\"step\": \"x\"}", &r));  // no "done": not a message
 }

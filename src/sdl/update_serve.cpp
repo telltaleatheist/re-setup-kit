@@ -102,6 +102,8 @@ int serve_update(const UpdateSource& given, InstallKind kind, const std::string&
   last.ok = true;
   if (later || folder_later) {
     last.pending = later ? "setup" : "folder";
+    const std::u8string helper = (fs::path(dir) / kUpdateScriptName).generic_u8string();  // UTF-8, as JSON carries it
+    last.helper.assign(helper.begin(), helper.end());
     log("handed over: the " + std::string(later ? "Setup" : "folder swap") + " runs once this process has ended (" + install_kind_name(kind) + ")" +
         (r.backup.empty() ? "" : "; backup: " + r.backup));
   } else {

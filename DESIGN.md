@@ -176,7 +176,11 @@ Each game program answers:
     with `why` (a player's words) or `cancelled`. A `cancel` line on stdin
     stops it before the install. Exit 0 done or handed over, 1 cancelled, 2
     refused or failed. The game's own log lines go to stderr.
-  - After a hand-over the launcher asks `--status` every 2 s: the version is
+  - After a hand-over the launcher waits for the helper's script (`helper` on the
+    last line, kUpdateScriptName: it removes itself last, finished or not), never
+    starting the program the helper is replacing (a running copy fails the folder
+    swap and can fail a Setup's file replace), then asks `--status` once. A game
+    whose line has no `helper` is asked `--status` every 2 s instead: the version is
     the tag's, done; `update_failed` (a player's words, "The update did not
     finish.") says the helper or the Setup did not finish; neither in 10
     minutes, "not finished yet". The helper's failure note

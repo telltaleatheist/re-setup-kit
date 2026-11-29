@@ -243,7 +243,7 @@ std::string update_message_json(const UpdateMessage& m) {
   }
   o += std::string(", \"ok\": ") + (m.ok ? "true" : "false");
   if (m.cancelled) o += ", \"cancelled\": true";
-  for (const auto& [key, v] : {std::pair<const char*, const std::string*>{"version", &m.version}, {"pending", &m.pending}, {"why", &m.why}})
+  for (const auto& [key, v] : {std::pair<const char*, const std::string*>{"version", &m.version}, {"pending", &m.pending}, {"why", &m.why}, {"helper", &m.helper}})
     if (!v->empty()) o += std::string(", \"") + key + "\": " + quoted(*v);
   return o + "}";
 }
@@ -257,7 +257,7 @@ bool parse_update_message(const std::string& json, UpdateMessage* out) {
   UpdateMessage m;
   m.done = r.scalars["done"] == "true", m.ok = r.scalars["ok"] == "true", m.cancelled = r.scalars["cancelled"] == "true";
   m.step = r.scalars["step"], m.words = r.scalars["words"], m.version = r.scalars["version"], m.pending = r.scalars["pending"];
-  m.why = r.scalars["why"];
+  m.why = r.scalars["why"], m.helper = r.scalars["helper"];
   const std::string f = r.scalars["fraction"];  // "0.42": read by hand, as written
   const size_t dot = f.find('.');
   double frac = std::atoi(f.substr(0, dot).c_str());

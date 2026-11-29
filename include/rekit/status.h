@@ -95,9 +95,11 @@ struct UpdateMessage {
   uint64_t got = 0;
   // Then: ok and `version` (the program is that version now), or ok and `pending` ("setup", "folder": the Setup or the
   // helper finishes it once this process has ended; the launcher asks --status until the version is the tag's, or
-  // update_failed says why not); or not ok and `why` (a player's words), or `cancelled`.
+  // update_failed says why not); or not ok and `why` (a player's words), or `cancelled`. With `pending`, `helper`: the
+  // helper's script (kUpdateScriptName), gone once it has run, finished or not: the launcher waits for that, then asks
+  // --status once, rather than starting the program the helper is replacing (a running copy fails the folder swap).
   bool ok = false, cancelled = false;
-  std::string version, pending, why;
+  std::string version, pending, why, helper;
 };
 std::string update_message_json(const UpdateMessage& m);
 bool parse_update_message(const std::string& json, UpdateMessage* out);

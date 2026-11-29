@@ -458,6 +458,7 @@ TEST(update_setup_script_records_a_setup_that_did_not_finish) {
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) said.pop_back();
     std::printf("  setup ended %d: note \"%s\"\n", code, said.c_str());
     EXPECT(said == want && !fs::exists(setup));  // the script removes the Setup it ran
+    EXPECT(!fs::exists(script));                 // and itself, last: the launcher waits for that (UpdateMessage::helper)
   }
 }
 #endif
