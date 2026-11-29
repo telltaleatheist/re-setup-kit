@@ -94,6 +94,10 @@ struct MenuHooks {
   // Without restart_for_setup: a sentence under the files in use saying where to change them ("To use other game
   // files, change them in the BattleTech launcher."); "" for none. Not shown when CHANGE is.
   std::string files_note;
+  // One-time words the game has at its start ("" none): an earlier folder cleared or left (rekit/old_install.h,
+  // old_install_note), a mode turned off. Shown once in the corner, after an update notice and before the SETUP hint,
+  // one at a time, for the hint's time; logged as "menu: the start note: ...". Not shown under RE_KIT_TEST.
+  std::string start_note;
   // UPDATES (step 3): where this game's releases are and what an update replaces (sdl/update.h); recipe.repo ""
   // shows no check. With one, a start not from the launcher checks once a day and asks (UPDATE NOW, NOT NOW, DON'T ASK
   // AGAIN). `quit`: the game's clean exit after UPDATE NOW has put the update in place or left its helper waiting;

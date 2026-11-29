@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "check.h"
+#include "rekit/settings.h"
 #include "rekit/sdl/game_menu.h"
 #include "rekit/update.h"
 #include "update_world.h"
@@ -340,6 +341,68 @@ TEST(update_menu_launcher_notice) {
     EXPECT(!host.logged("UPDATE NOW") && !host.has("quit"));
   }
   EXPECT(!host.logged("ignored"));
+}
+
+// The corner's order (2026-11-29): the launcher's UPDATE AVAILABLE first, then the game's start note, then the SETUP
+// hint, one at a time; opening the menu ends all three.
+TEST(update_menu_notice_then_start_note_then_hint) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.3.1"), env.set("RE_UPDATE_AVAILABLE", "v1.4.0");
+  World w("menu-corner-order", "Demo-{tag}.AppImage", "the new program", 1, 1, kNotes);
+  Host host;
+  uint64_t t = 1000;
+  MenuHooks h = host.hooks(w, w.root / "user");
+  h.now_ms = [&t] { return t; };
+  h.start_note = "The earlier Demo Game folder C:/Old was removed? No: cleared, GAME1.SAV stayed.";
+  GameMenu m(std::move(h), {});
+  host.frame(m);
+  auto at = [&](const std::string& s) {
+    for (size_t i = 0; i < host.log.size(); ++i)
+      if (host.log[i].find(s) != std::string::npos) return static_cast<int>(i);
+    return -1;
+  };
+  EXPECT(at("the update notice: Demo Game 1.4.0") >= 0 && at("the corner: the SETUP hint") < 0);
+  EXPECT(at("the corner: the start note") < 0);  // not behind the notice: after it
+  const int notice_at = at("the update notice: Demo Game 1.4.0");
+  uint64_t note_t = 0;
+  for (t = 1000; t < 200000 && at("the corner: the SETUP hint") < 0; t += 250) {
+    host.frame(m);
+    if (!note_t && at("the corner: the start note") >= 0) note_t = t;
+  }
+  EXPECT(note_t >= 1000 + static_cast<uint64_t>(rekit::kit_settings().update_notice_seconds) * 1000);
+  const int note_shown = at("the corner: the start note");
+  std::printf("  notice at %d, note at %d, hint at %d (t %llu)\n", notice_at, note_shown, at("the corner: the SETUP hint"),
+              static_cast<unsigned long long>(t));
+  EXPECT(notice_at < note_shown && note_shown < at("the corner: the SETUP hint"));
+  // Opening the menu ends the corner: nothing comes after it.
+  host.log.clear();
+  m.show();
+  for (int i = 0; i < 4; ++i) t += 20000, host.frame(m);
+  EXPECT(at("the corner:") < 0);
+}
+
+// The game's own start-up check finding an update while the start note shows: the notice takes the corner and the note
+// comes back after it, then the hint.
+TEST(update_menu_notice_during_the_start_note) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", nullptr);
+  World w("menu-corner-during", "Demo-{tag}.AppImage", "the new program", 1, 1, kNotes);
+  Host host;
+  uint64_t t = 1000;
+  MenuHooks h = host.hooks(w, w.root / "user");
+  h.now_ms = [&t] { return t; };
+  h.start_note = "The earlier Demo Game folder C:/Old can't be cleared without an administrator.";
+  GameMenu m(std::move(h), {});
+  auto count = [&](const std::string& s) {
+    int n = 0;
+    for (const std::string& l : host.log) n += l.find(s) != std::string::npos;
+    return n;
+  };
+  EXPECT(count("the corner: the start note") == 1);
+  EXPECT(host.until(m, [&] { return count("the update notice: Demo Game 1.4.0") > 0; }));  // the menu's clock held at 1000
+  for (t = 1000; t < 200000 && count("the corner: the SETUP hint") == 0; t += 250) host.frame(m);
+  std::printf("  start notes %d, hint %d\n", count("the corner: the start note"), count("the corner: the SETUP hint"));
+  EXPECT(count("the corner: the start note") == 2 && count("the corner: the SETUP hint") == 1);
 }
 
 // The launcher's value is taken only as this game's newer release, and only under the launcher: the same version, an

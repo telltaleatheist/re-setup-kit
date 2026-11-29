@@ -269,6 +269,9 @@ struct GameMenu::Impl {
   bool runs_on_drawn = false;  // the header's NOT PAUSED (hooks.runs_on) as last drawn
   // The hint.
   bool hint_on = false, hint_started = false;
+  // The corner's one thing at a time (2026-11-29): an update notice, then the game's start note, then the SETUP hint.
+  std::string note;
+  bool note_on = false, note_pending = false, hint_after = false;
   uint64_t hint_from = 0;  // its first frame
   uint8_t hint_alpha = 0;                   // the alpha drawn
   // The picture.
@@ -396,12 +399,33 @@ struct GameMenu::Impl {
   // --- The hint: at every start, from the launcher or not (2026-11-29; it showed on the first three starts only, and
   // never under the launcher, so a player hardly saw it). Nothing is counted: the earlier count's file goes, once.
   void show_hint_at_start() {
+    if (!h.start_note.empty()) log("menu: the start note: " + h.start_note);
     if (kit_test()) return;
     if (!h.user_folder.empty()) {
       std::error_code ec;
       if (fs::remove(fs::path(h.user_folder) / "setup-hint.txt", ec)) log("menu: the old start count (setup-hint.txt) removed");
     }
-    if (hint_wanted()) hint_on = true;
+    if (!h.start_note.empty()) note = h.start_note, note_pending = true;
+    hint_after = hint_wanted();
+    if (notice) return;  // the launcher's notice first: the note (then the hint) after it
+    if (note_pending) start_note();
+    else if (hint_after) start_setup_hint();
+  }
+  void start_note() {
+    note_pending = false, note_on = true;
+    hint_on = true, hint_started = false, hint_alpha = 0, dirty = true;
+    log("menu: the corner: the start note");
+  }
+  void start_setup_hint() {
+    hint_after = false, hint_on = true, hint_started = false, hint_alpha = 0, dirty = true;
+    log("menu: the corner: the SETUP hint");
+  }
+  // The corner's thing done: the note waiting behind an update notice comes next, then the SETUP hint after a note.
+  void end_corner() {
+    const bool was_note = note_on;
+    hint_on = notice = note_on = false;
+    if (note_pending) return start_note();
+    if (was_note && hint_after) start_setup_hint();
   }
   // The launcher's find (RE_UPDATE_AVAILABLE), only under the launcher: this game's own tag prefix and X.Y.Z, newer than
   // this copy. Taken, it is the notice in the corner; anything else is logged and dropped.
@@ -431,7 +455,7 @@ struct GameMenu::Impl {
     if (open) return;
     release_game();
     open = true, page = p, confirm_change = false, confirm_reset = false, confirm_update = false, status.clear(), pending_entry = -1,
-         hint_on = notice = false;
+         hint_on = notice = note_on = note_pending = hint_after = false;
     hot = kNav + page, dirty = true;
     if (h.pause) h.pause();
     let_mouse_go();
@@ -752,6 +776,7 @@ struct GameMenu::Impl {
     blocked = upd.kind == UpdateCheck::kNewer ? update_blocked(h.update, h.install) : std::string();
   }
   void show_notice() {
+    if (note_on) note_on = false, note_pending = true;  // the note comes back after the notice
     prompt_waits = notice = true;
     hint_on = true, hint_started = false, hint_alpha = 0, dirty = true;
     if (!unfinished.empty()) log("menu: the update notice: " + unfinished + " did not finish (this is " + have() + ")");
@@ -1497,6 +1522,7 @@ struct GameMenu::Impl {
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 0);
     SDL_RenderClear(ren);
+    if (note_on && !notice) return draw_note();
     // "SETUP keys"; the start-up check's find in its place, "UPDATE AVAILABLE 1.4.0 · press keys".
     const std::string a = !notice ? "SETUP" : unfinished.empty() ? "UPDATE AVAILABLE" : "UPDATE DIDN'T FINISH";
     const std::string b = !notice ? keys_words()
@@ -1514,8 +1540,32 @@ struct GameMenu::Impl {
     bold.draw(ren, a, size, t.accent, static_cast<int>(box.x + 14), static_cast<int>(box.y + hh / 2), -1);
     body.draw(ren, b, size, t.dim, static_cast<int>(box.x + 14 + aw + 11), static_cast<int>(box.y + hh / 2), -1);
     SDL_RenderPresent(ren);
-    // The fade: the box's alpha scaled (the picture is straight RGBA, the rest of it clear).
+    fade(box);
+  }
+
+  // The game's start note in the corner's place: its words wrapped in a box as wide as the window allows (640 at most).
+  void draw_note() {
+    const int size = 17;
+    const float w = std::min(640.0f, lw - 40 - 28);
+    const auto lines = body.wrap(note, size, static_cast<int>(w));
+    const float skip = static_cast<float>(body.line_skip(size)), hh = skip * static_cast<float>(lines.size()) + 20;
+    float widest = 0;
+    for (const std::string& l : lines) widest = std::max(widest, static_cast<float>(body.width(l, size)));
+    const SDL_FRect box{20, lh - 16 - hh, widest + 28, hh};
+    SDL_SetRenderDrawColor(ren, 8, 11, 16, 158);
+    SDL_RenderFillRect(ren, &box);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(ren, t.accent.r, t.accent.g, t.accent.b, 115);
+    SDL_RenderRect(ren, &box);
+    for (size_t i = 0; i < lines.size(); ++i)
+      body.draw(ren, lines[i], size, t.text, static_cast<int>(box.x + 14), static_cast<int>(box.y + 10 + skip * (static_cast<float>(i) + 0.5f)), -1);
+    SDL_RenderPresent(ren);
+    fade(box);
+  }
+  // The corner's fade: the box's alpha scaled (the picture is straight RGBA, the rest of it clear).
+  void fade(const SDL_FRect& box) {
     if (hint_alpha == 255) return;
+    const float s = density();
     const int x0 = std::max(0, static_cast<int>(box.x * s) - 1), y0 = std::max(0, static_cast<int>(box.y * s) - 1);
     const int x1 = std::min(surf->w, static_cast<int>((box.x + box.w) * s) + 2), y1 = std::min(surf->h, static_cast<int>((box.y + box.h) * s) + 2);
     for (int y = y0; y < y1; ++y) {
@@ -1530,7 +1580,7 @@ struct GameMenu::Impl {
     const uint64_t n = now();
     push_test_keys(n);
     if (hint_on && !hint_started) hint_started = true, hint_from = n;
-    if (hint_on && n >= hint_end()) hint_on = notice = false;
+    if (hint_on && n >= hint_end()) end_corner();
     if (hint_on && hint_alpha_at(n) != hint_alpha) hint_alpha = hint_alpha_at(n), dirty = true;  // a new picture only while fading
     if (checking && checking->done && checking->th.joinable()) finish_check();
     if (checking && !checking->done && open && page == kCheck && n - check_drawn_at >= 200) {
@@ -1572,13 +1622,13 @@ GameMenu::GameMenu(MenuHooks hooks, const Theme& theme) : impl_(std::make_unique
   std::string code_page = rekit::code_page_note();
   if (const char* cp = SDL_getenv("REKIT_CODE_PAGE"); cp && *cp) code_page = rekit::code_page_note(static_cast<unsigned>(std::strtoul(cp, nullptr, 10)));
   if (!code_page.empty()) m.log("menu: " + code_page);
-  m.show_hint_at_start();
   m.test_keys = read_test_keys([&m](const std::string& l) { m.log(l); });
   if (m.h.update.usable() && !m.h.user_folder.empty()) {
     m.prefs = read_update_prefs(m.h.user_folder);
     m.update_check = std::make_unique<StartUpdateCheck>(m.h.update, m.h.user_folder);
   }
-  m.take_launcher_update();
+  m.take_launcher_update();  // first: the corner's order puts its notice before the start note and the hint
+  m.show_hint_at_start();
   if (!m.theme_dropped.empty()) m.log("menu: theme: the kit's look in every game; this game's " + m.theme_dropped + " not used");
   m.log(std::string("menu: ready (") + (m.keys_on ? keys_words() : std::string("keys off: RE_KIT_TEST")) +
         (m.hint_on ? ", the hint shows" : "") + ")");

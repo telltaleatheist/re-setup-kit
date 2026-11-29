@@ -314,6 +314,54 @@ TEST(game_menu_says_a_code_page_that_is_not_utf8) {
   env.set("REKIT_CODE_PAGE", nullptr);
 }
 
+// The game's start note (MenuHooks::start_note): in the corner first, for the hint's time, then the SETUP hint; logged
+// once; with no note the hint alone, as before; under RE_KIT_TEST logged and not shown.
+TEST(game_menu_start_note_before_the_hint) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", nullptr);
+  Host host;
+  const std::string words = "The earlier Demo folder C:/Old/Demo was cleared; these files in it are yours and stayed: GAME1.SAV, "
+                            "mods/, a much longer list of names that wraps over more than one line of the corner's box.";
+  {
+    host.now = 1000, host.log.clear(), host.draws = 0;
+    MenuHooks h = host.hooks();
+    h.start_note = words;
+    GameMenu m(std::move(h), {});
+    host.frame(m);
+    EXPECT(!host.logged("menu: the corner: the SETUP hint") && host.draws == 1);
+    host.now = 5000, host.frame(m);  // faded in
+    host.shot(m, "start-note");
+    EXPECT(host.logged("menu: the start note: " + words) && host.logged("menu: the corner: the start note"));
+    host.now = 10999, host.frame(m);
+    EXPECT(!host.logged("menu: the corner: the SETUP hint"));
+    host.now = 11000, host.frame(m);  // the note's time done: the hint, for its own
+    EXPECT(host.logged("menu: the corner: the SETUP hint"));
+    host.now = 11001, host.frame(m);
+    host.now = 20999, host.frame(m);
+    const int during = host.draws;
+    host.now = 21001, host.frame(m), host.frame(m);
+    EXPECT(during >= 3 && host.draws == during);  // nothing after the hint
+    int notes = 0;
+    for (const std::string& l : host.log) notes += l.find("the corner: the start note") != std::string::npos;
+    EXPECT(notes == 1);
+  }
+  {
+    host.now = 1000, host.log.clear();
+    GameMenu m(host.hooks(), {});
+    host.frame(m);
+    EXPECT(host.logged("menu: the corner: the SETUP hint") && !host.logged("start note"));
+  }
+  env.set("RE_KIT_TEST", "1");
+  {
+    host.now = 1000, host.log.clear(), host.draws = 0;
+    MenuHooks h = host.hooks();
+    h.start_note = words;
+    GameMenu m(std::move(h), {});
+    host.frame(m);
+    EXPECT(host.logged("menu: the start note: ") && !host.logged("the corner:") && host.draws == 0);
+  }
+}
+
 TEST(game_menu_hint_at_every_start) {
   Env env;
   env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", nullptr);

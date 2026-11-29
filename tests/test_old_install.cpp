@@ -346,3 +346,35 @@ TEST(old_install_follows_no_junction) {
   fs::remove(o.dir / "data", ec), fs::remove(base / "alias", ec);  // the junctions themselves, not what they point to
 #endif
 }
+
+// The start note's words (old_install_note): each folder the screen speaks for, together; a clean removal never; a
+// retry said once (kept in rekit-old-installs.txt), quiet at the next start, and forgotten once it isn't a retry.
+TEST(old_install_note_says_a_retry_once) {
+  const fs::path user = root("note") / "user";
+  rekit::OldInstall gone, kept, locked;
+  gone.dir = "C:/Old/A", gone.removed = true;
+  kept.dir = "C:/Old/B", kept.kept = {"GAME1.SAV"};
+  locked.dir = "C:/Old/C", locked.retry = true, locked.error = "mw1r.exe: Access is denied.";
+  const fs::path file = user / rekit::kOldInstallsSaid;
+  std::string n = rekit::old_install_note(user.string(), {gone, kept, locked}, "MW1");
+  std::printf("  first: %s\n", n.c_str());
+  EXPECT(n == rekit::old_install_words(kept, "MW1") + " " + rekit::old_install_words(locked, "MW1"));
+  EXPECT(fs::exists(file));
+  n = rekit::old_install_note(user.string(), {locked}, "MW1");  // the next start: the same retry, quiet
+  EXPECT(n.empty() && fs::exists(file));
+  rekit::OldInstall locked_too = locked;
+  locked_too.dir = "C:/Old/D";
+  n = rekit::old_install_note(user.string(), {locked, locked_too}, "MW1");  // a new retry: said; the old one quiet
+  EXPECT(n == rekit::old_install_words(locked_too, "MW1"));
+  n = rekit::old_install_note(user.string(), {locked_too}, "MW1");  // C cleared since (no result): forgotten
+  EXPECT(n.empty() && fs::exists(file));
+  n = rekit::old_install_note(user.string(), {locked}, "MW1");  // C a retry again: said again, as new
+  EXPECT(n == rekit::old_install_words(locked, "MW1"));
+  n = rekit::old_install_note(user.string(), {gone}, "MW1");  // no retry left: the file goes
+  EXPECT(n.empty() && !fs::exists(file));
+  // No user folder: nothing kept, a retry said each time.
+  EXPECT(rekit::old_install_note("", {locked}, "MW1") == rekit::old_install_note("", {locked}, "MW1") &&
+         !rekit::old_install_note("", {locked}, "MW1").empty());
+  // Nothing at all: nothing said, no file made.
+  EXPECT(rekit::old_install_note(user.string(), {}, "MW1").empty() && !fs::exists(file));
+}

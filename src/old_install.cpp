@@ -295,6 +295,36 @@ std::string old_install_words(const OldInstall& r, const std::string& title) {
   return head + " couldn't be cleared: " + r.error + ".";
 }
 
+std::string old_install_note(const std::string& user_folder, const std::vector<OldInstall>& results, const std::string& title) {
+  const fs::path file = user_folder.empty() ? fs::path() : fs::path(user_folder) / kOldInstallsSaid;
+  std::set<std::string> said;
+  if (!file.empty()) {
+    std::ifstream in(file, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (!line.empty()) said.insert(line);
+    }
+  }
+  std::string words;
+  std::vector<std::string> retries;
+  for (const OldInstall& r : results) {
+    if (r.retry) retries.push_back(r.dir);
+    if (!old_install_said(r) || (r.retry && said.count(r.dir))) continue;
+    words += (words.empty() ? "" : " ") + old_install_words(r, title);
+  }
+  if (!file.empty()) {
+    std::error_code ec;
+    if (retries.empty()) {
+      fs::remove(file, ec);
+    } else if (std::set<std::string>(retries.begin(), retries.end()) != said) {
+      fs::create_directories(file.parent_path(), ec);
+      std::ofstream out(file, std::ios::binary | std::ios::trunc);
+      for (const std::string& d : retries) out << d << "\n";
+    }
+  }
+  return words;
+}
+
 std::string old_install_log(const OldInstall& r, const std::string& title) {
   std::string s = old_install_words(r, title);
   if (r.by_name) s += " (by name: no record of sums)";
