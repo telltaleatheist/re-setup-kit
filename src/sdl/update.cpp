@@ -195,7 +195,7 @@ bool download_update(const UpdateSource& src, const UpdateCheck& check, const st
       bad = why;
     } else if (s.file.size && fs::file_size(to, ec) != s.file.size) {
       bad = "it came short";
-    } else if (sha256_file_hex(to.string()) != want) {
+    } else if (sha256_path_hex(to) != want) {
       bad = "it does not match its checksum";
     } else {
       fs::remove(sums, ec), fs::remove(sig, ec);

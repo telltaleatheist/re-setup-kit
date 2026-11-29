@@ -251,7 +251,7 @@ InstallResult fetch_original(const std::vector<OriginalSource>& sources, const s
       bad = "it is " + std::to_string(ec ? 0 : got) + " bytes, not " + std::to_string(s.size);
     } else if (!progress({"Checking the original game files", from + span * 0.95, s.name})) {
       return fs::remove(file, ec), r.cancelled = true, r.summary = "The download was canceled.", r;
-    } else if (sha256_file_hex(file.string()) != s.sha256) {
+    } else if (sha256_path_hex(file) != s.sha256) {
       bad = "it does not match its SHA-256";
     } else {
       r.ok = true, r.install_dir = file.string(), r.summary = s.name;

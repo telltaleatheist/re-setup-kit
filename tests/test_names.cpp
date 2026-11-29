@@ -10,6 +10,10 @@
 #include "rekit/disc.h"
 #include "rekit/family_folder.h"
 #include "rekit/files.h"
+#include "rekit/game_folder.h"
+#include "rekit/game_location.h"
+#include "rekit/hash.h"
+#include "rekit/manifest.h"
 #include "rekit/search.h"
 #include "rekit/sources.h"
 
@@ -72,4 +76,41 @@ TEST(names_outside_the_code_page_do_not_stop_a_copy_or_a_move) {
   fs::remove(d / "btech.exe", ec);
   EXPECT(rekit::move_once(d.string(), moved.string(), {}).kind == rekit::FolderMove::kMoved);
   EXPECT(!fs::is_empty(moved, ec));
+}
+
+// Files under a folder named outside the code page (a user's own name in the path: é, 日本) are hashed by path, opened
+// wide on Windows (2026-11-29, no narrow form left). Where the program's narrow paths can carry the name (UTF-8: here,
+// Linux, Windows under the UTF-8 manifest; é in a Western code page), the same folder is a package's (its manifest
+// checks), takes the mark, and an install moves into its existing L/install by a checked copy.
+TEST(names_outside_the_code_page_hash_check_and_move) {
+  const fs::path top = fs::temp_directory_path() / "rekit-names-hash";
+  std::error_code ec;
+  fs::remove_all(top, ec);
+  for (const char16_t* name : {u"Fam\u00e9", u"Fam\u00e9 \u65e5\u672c"}) {
+    const fs::path root = top / fs::path(name), l = root / "Game", user = root / "user" / "install";
+    fs::create_directories(l, ec);
+    const std::string bytes(3000, 'g');
+    std::ofstream(l / "game.exe", std::ios::binary) << bytes;
+    EXPECT(rekit::sha256_path_hex(l / "game.exe") == rekit::sha256_hex(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+    std::string L, from;
+    try {
+      L = l.string(), from = user.string();
+    } catch (const std::exception&) {
+      std::printf("  %s: not text in this program's code page, the narrow API skipped\n", reinterpret_cast<const char*>(fs::path(name).u8string().c_str()));
+      continue;
+    }
+    std::string err;
+    EXPECT(rekit::write_manifest(L, {}, nullptr, &err) && err.empty());
+    EXPECT(rekit::check_files(L, {}, nullptr).ok());
+    EXPECT(rekit::mark_game_folder(L, "g", {"install", rekit::kGameFolderMark}, &err, (l / "game.exe").string()));
+    fs::create_directories(user, ec);
+    std::ofstream(user / "ours.txt") << "ours";
+    std::ofstream(user / "data.bin", std::ios::binary) << std::string(5000, 'd');
+    fs::create_directories(l / "install", ec);  // a Setup's
+    const rekit::InstallMove m = rekit::move_user_install(from, (l / "install").string(),
+                                                          [](const std::string& d) { return fs::exists(fs::path(d) / "ours.txt"); }, "");
+    std::printf("  %s: %s\n", reinterpret_cast<const char*>(fs::path(name).u8string().c_str()), m.why.substr(0, 60).c_str());
+    EXPECT(m.moved && !fs::exists(user) && fs::file_size(l / "install" / "data.bin", ec) == 5000);
+  }
+  fs::remove_all(top, ec);
 }

@@ -180,7 +180,7 @@ InstallResult install(const Game& g, const Found& found, const std::string& fold
     // Made from a source the game's own list names (a catalog's download, the launcher's or the setup's): recorded, so
     // another family game sharing it copies these files instead of downloading again (rekit/shared_original.h).
     if (!g.source_files.empty() && fs::is_regular_file(found.path, ec)) {
-      const std::string sha = sha256_file_hex(found.path);
+      const std::string sha = sha256_path_hex(fs::path(found.path));
       for (const SourceFiles& l : g.source_files)
         if (!sha.empty() && l.sha256 == sha) write_source_record(out, sha, l.name, "", &why);
     }

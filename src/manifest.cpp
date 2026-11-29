@@ -50,7 +50,7 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
   for (const std::string& rel : files) {
     const fs::path p = fs::path(root) / fs::path(rel);
     std::string sum;
-    const auto hash = [&] { return sum.empty() ? (sum = sha256_file_hex(p.string())) : sum; };
+    const auto hash = [&] { return sum.empty() ? (sum = sha256_path_hex(p)) : sum; };
     if (left_out(leave_out, file_name(rel), hash)) continue;
     if (hash().empty()) return *error = "Could not read " + rel, false;
     text += sum + "  " + rel + "\n";
@@ -109,7 +109,7 @@ FilesCheck check_files(const std::string& root, const std::vector<LeaveOut>& lea
   for (const ManifestEntry& e : list) {
     const fs::path p = fs::path(root) / fs::path(e.path);
     std::string sum;
-    const auto hash = [&] { return sum.empty() ? (sum = sha256_file_hex(p.string())) : sum; };
+    const auto hash = [&] { return sum.empty() ? (sum = sha256_path_hex(p)) : sum; };
     if (!left_out(leave_out, file_name(e.path), hash) && !left_out(rewritten, file_name(e.path), hash)) {
       if (!fs::is_regular_file(p, ec)) r.missing.push_back(e.path);
       else if (hash() != e.sha256) r.changed.push_back(e.path);

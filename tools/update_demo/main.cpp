@@ -49,7 +49,7 @@ int world(const fs::path& root, const fs::path& release) {
   const fs::path rel = root / "github" / tag;
   fs::create_directories(rel);
   fs::copy_file(release, rel / name, fs::copy_options::overwrite_existing);
-  const std::string sums = rekit::sha256_file_hex((rel / name).string()) + "  " + name + "\n";
+  const std::string sums = rekit::sha256_path_hex(rel / name) + "  " + name + "\n";
   put(rel / "SHA256SUMS", sums), put(rel / "SHA256SUMS.sig", test_keys::sign(sums, 1));
   std::string assets;
   for (const std::string& f : {name, std::string("SHA256SUMS"), std::string("SHA256SUMS.sig")})

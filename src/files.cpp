@@ -129,7 +129,7 @@ CopyResult copy_folder(const std::string& from, const std::string& to, const Cop
       if (fs::is_directory(it->path(), e2)) {
         walk(it->path(), child, depth + 1);
       } else if (fs::is_regular_file(it->path(), e2) && !safe_relative(child).empty() &&
-                 !left_out(leave_out, name, [&] { return sha256_file_hex(whole); })) {
+                 !left_out(leave_out, name, [&] { return sha256_path_hex(it->path()); })) {
         const uint64_t size = fs::file_size(it->path(), e2);
         if (!e2) items.push_back({it->path(), child, size}), total += size;
       }

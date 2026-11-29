@@ -108,7 +108,7 @@ TEST(files_copy_folder_leaves_out_what_a_game_names) {
   std::ofstream(from + "/sub/nev_univ.exe") << "MZ tool";  // any folder, any case
   std::ofstream(from + "/README.TXT") << "other";
   std::ofstream(from + "/sub/README.TXT") << "the game's own";
-  const std::string other_sha = rekit::sha256_file_hex(from + "/README.TXT");
+  const std::string other_sha = rekit::sha256_path_hex(fs::path(from) / "README.TXT");
   // By name; by name and hash (only that exact file).
   const std::vector<rekit::LeaveOut> list = {{"nev_univ.exe", ""}, {"README.TXT", other_sha}};
   const rekit::CopyResult a = rekit::copy_folder(from, root + "/out", nullptr, list);
