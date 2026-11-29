@@ -1,6 +1,7 @@
 #include "rekit/game_location.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -121,6 +122,67 @@ bool move_mac_app_into(const std::string& app, const std::string& folder, const 
   std::string ignored;
   write_family_root({fs::path(folder).parent_path().string(), "user", key, ""}, &ignored);
   return true;
+}
+
+InstallMove move_user_install(const std::string& from, const std::string& to, const std::function<bool(const std::string&)>& owned) {
+  InstallMove r;
+  std::error_code ec;
+  const fs::path f(from), t(to), part = fs::path(to + ".part");
+  if (from.empty() || to.empty() || !fs::is_directory(f, ec)) return r.why = "no game files in " + from + " to move", r;
+  if (fs::exists(t, ec) && fs::equivalent(f, t, ec)) return r.why = "the game files are already in " + to, r;
+  if (!owned || !owned(from)) return r.why = from + " is not the game's own copy: read where it is", r;
+  if (fs::exists(t, ec) && !(fs::is_directory(t, ec) && fs::is_empty(t, ec)))
+    return r.why = to + " already holds files: the game files stay in " + from, r;
+  fs::create_directories(t.parent_path(), ec);
+  if (fs::exists(part, ec)) {  // a stopped move's, by its mark; anything else is left alone
+    if (!fs::is_regular_file(part / kMovePartMark, ec)) return r.why = part.string() + " is in the way: the game files stay in " + from, r;
+    fs::remove_all(part, ec);
+    if (ec) return r.why = "a stopped move's " + part.string() + " could not be cleared: the game files stay in " + from, r;
+  }
+  if (fs::is_directory(t, ec)) fs::remove(t, ec);  // empty: Windows renames onto no folder, even an empty one
+  const bool force_copy = std::getenv("RE_KIT_TEST") && std::getenv("REKIT_MOVE_COPY");  // checks: another disk
+  if (!force_copy) {
+    fs::rename(f, t, ec);
+    if (!ec) return r.moved = true, r.why = "the game files moved from " + from + " to " + to, r;
+  }
+  // Another disk (or a rename refused): a copy, a check, then a removal.
+  uintmax_t need = 0;
+  std::vector<std::pair<fs::path, uintmax_t>> files;
+  for (auto it = fs::recursive_directory_iterator(f, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    const uintmax_t n = it->file_size(ec);
+    if (ec) break;
+    files.push_back({fs::relative(it->path(), f, ec), n}), need += n;
+  }
+  if (ec) return r.why = from + " could not be read through (" + ec.message() + "): the game files stay there", r;
+  uintmax_t free = fs::space(t.parent_path(), ec).available;
+  if (const char* s = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_FREE") : nullptr; s && *s)  // checks: the room
+    free = std::strtoull(s, nullptr, 10), ec.clear();
+  if (ec || free < need + need / 20 + (64u << 20))
+    return r.why = "not enough room beside " + to + " for the game files (" + std::to_string(need >> 20) + " MB): read where they are, in " + from, r;
+  auto give_up = [&](const std::string& what) {
+    std::error_code e;
+    fs::remove_all(part, e);
+    r.why = what + ": nothing moved, the game files stay in " + from;
+    return r;
+  };
+  fs::create_directories(part, ec);
+  if (ec || !(std::ofstream(part / kMovePartMark) << "A game's files being moved here; removed when the move is done.\n"))
+    return give_up("could not write " + part.string());
+  for (const auto& [rel, size] : files) {
+    fs::create_directories((part / rel).parent_path(), ec);
+    if (!ec) fs::copy_file(f / rel, part / rel, fs::copy_options::overwrite_existing, ec);
+    if (ec) return give_up("could not copy " + rel.string() + " (" + ec.message() + ")");
+    if (fs::file_size(part / rel, ec) != size || ec) return give_up(rel.string() + " did not copy whole");
+  }
+  fs::remove(part / kMovePartMark, ec);
+  fs::rename(part, t, ec);
+  if (ec) return give_up("could not put the copy in place (" + ec.message() + ")");
+  r.moved = true;
+  fs::remove_all(f, ec);
+  r.why = "the game files copied from " + from + " to " + to + " (another disk)" +
+          (ec ? ", but the old copy could not be removed: delete " + from + " by hand" : " and the old copy removed");
+  return r;
 }
 
 }  // namespace rekit

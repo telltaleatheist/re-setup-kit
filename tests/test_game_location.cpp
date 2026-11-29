@@ -247,3 +247,74 @@ TEST(setup_script_moves_with_dir) {
   EXPECT(rekit::windows_setup_script("C:\\T\\Setup.exe", true, 7, "C:\\a\\mw3.exe").find("/DIR") == std::string::npos);
   EXPECT(rekit::windows_setup_script("C:\\T\\Setup.exe", false, 7, "", "C:\\100%\\x").empty());
 }
+
+// The user folder's install/ moved once into L/install (DESIGN.md, Existing installs, 2026-11-28): the game's own copy
+// only, never onto files; a rename on one disk; across disks (REKIT_MOVE_COPY stands in) a checked copy, short of room
+// nothing; a stopped move's .part cleared, anything else in the way left alone.
+TEST(move_user_install_moves_once) {
+  ProcessEnv env;
+  env.set("RE_KIT_TEST", "1");
+  const fs::path base = fs::path(REKIT_TEST_TMP) / "user_install_move";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  auto owned = [](const std::string& d) { return fs::exists(fs::path(d) / "mw3-install.txt"); };
+  auto fill = [](const fs::path& d) {
+    put(d / "mw3-install.txt", "ours\n");
+    put(d / "Mech3.exe", std::string(1000, 'x'));
+    put(d / "zbd" / "c1" / "gamez.zbd", std::string(5000, 'z'));
+  };
+  auto whole = [](const fs::path& d) {
+    return read(d / "Mech3.exe") == std::string(1000, 'x') && read(d / "zbd" / "c1" / "gamez.zbd") == std::string(5000, 'z');
+  };
+  // One disk: a rename.
+  fs::path from = base / "a" / "user" / "install", to = base / "a" / "L" / "install";
+  fill(from);
+  rekit::InstallMove m = rekit::move_user_install(from.string(), to.string(), owned);
+  EXPECT(m.moved && whole(to) && !fs::exists(from) && m.why.find("moved") != std::string::npos);
+  // Again: nothing to move.
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  EXPECT(!m.moved && whole(to));
+  // A player's own copy (no mark): read where it is.
+  from = base / "b" / "user" / "install", to = base / "b" / "L" / "install";
+  fill(from);
+  fs::remove(from / "mw3-install.txt");
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  EXPECT(!m.moved && fs::exists(from / "Mech3.exe") && !fs::exists(to) && m.why.find("not the game's own") != std::string::npos);
+  // L/install already holding files: never onto them.
+  from = base / "c" / "user" / "install", to = base / "c" / "L" / "install";
+  fill(from), put(to / "other.txt", "someone's");
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  EXPECT(!m.moved && whole(from) && read(to / "other.txt") == "someone's");
+  // An empty L/install (an all-users Setup makes one): moved into.
+  from = base / "d" / "user" / "install", to = base / "d" / "L" / "install";
+  fill(from), fs::create_directories(to);
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  EXPECT(m.moved && whole(to) && !fs::exists(from));
+  // Another disk: copied, checked, the old copy removed, no .part left.
+  env.set("REKIT_MOVE_COPY", "1");
+  from = base / "e" / "user" / "install", to = base / "e" / "L" / "install";
+  fill(from);
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  std::printf("  copy: %s\n", m.why.c_str());
+  EXPECT(m.moved && whole(to) && fs::exists(to / "mw3-install.txt") && !fs::exists(from) && !fs::exists(to.string() + ".part") &&
+         !fs::exists(to / rekit::kMovePartMark));
+  // Short of room: nothing moves, nothing left behind.
+  env.set("REKIT_MOVE_FREE", "1000");
+  from = base / "f" / "user" / "install", to = base / "f" / "L" / "install";
+  fill(from);
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  std::printf("  room: %s\n", m.why.c_str());
+  EXPECT(!m.moved && whole(from) && !fs::exists(to) && !fs::exists(to.string() + ".part") && m.why.find("not enough room") != std::string::npos);
+  env.set("REKIT_MOVE_FREE", "");
+  // A stopped move's .part (its mark): cleared, then the move.
+  from = base / "g" / "user" / "install", to = base / "g" / "L" / "install";
+  fill(from), put(fs::path(to.string() + ".part") / rekit::kMovePartMark, "x"), put(fs::path(to.string() + ".part") / "half.bin", "half");
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  EXPECT(m.moved && whole(to) && !fs::exists(to / "half.bin") && !fs::exists(to.string() + ".part"));
+  // Something else named <to>.part: left alone, nothing moved.
+  from = base / "h" / "user" / "install", to = base / "h" / "L" / "install";
+  fill(from), put(fs::path(to.string() + ".part") / "mine.txt", "a player's");
+  m = rekit::move_user_install(from.string(), to.string(), owned);
+  EXPECT(!m.moved && whole(from) && read(fs::path(to.string() + ".part") / "mine.txt") == "a player's");
+  fs::remove_all(base, ec);
+}

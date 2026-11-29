@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -37,5 +38,18 @@ bool is_applications_folder(const std::string& dir);
 // family root (its parent) recorded. False with `error`, the app where it was.
 bool move_mac_app_into(const std::string& app, const std::string& folder, const std::string& key, std::string* moved_to,
                        std::string* error);
+
+// The original's files a game copied into its user folder's install/ before it had a folder L (every copy so far),
+// moved once into `to`, L/install (DESIGN.md, Existing installs). Only when `from` is the game's own (`owned(from)`:
+// its mark or its manifest; never a player's copy read in place) and `to` is missing or an empty folder. On the same
+// disk it is a rename. Across disks, when `to`'s disk has room: a copy into <to>.part, each file's size checked, the
+// .part renamed to `to`, then `from` removed; never half moved (short of room, or any step failing, `from` stays and is
+// read where it is). A <to>.part a stopped move left (it holds kMovePartMark) is cleared first.
+inline constexpr const char* kMovePartMark = "rekit-move-part.txt";
+struct InstallMove {
+  bool moved = false;  // the files are at `to` now
+  std::string why;     // what was done or why not, for the log
+};
+InstallMove move_user_install(const std::string& from, const std::string& to, const std::function<bool(const std::string&)>& owned);
 
 }  // namespace rekit

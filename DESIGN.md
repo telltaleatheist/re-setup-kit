@@ -875,6 +875,11 @@ moves into the family folder. The old defaults:
     `mw3.cfg` `install=`, a kit game's setup record) and the launcher's. The
     launcher re-reads the game's `--status` `where` at its next look and saves
     that. It never keeps pointing at the old folder.
+  - The kit's `move_user_install(from, to, owned)` (`rekit/game_location.h`)
+    does the move; the game says what it owns (`owned`) and repoints its own
+    record after. A stopped copy leaves `<to>.part` holding
+    `rekit-move-part.txt`, which the next start clears; anything else by that
+    name is left alone and the files are read where they are.
 
 ### A player's own copy is read where it is
 
