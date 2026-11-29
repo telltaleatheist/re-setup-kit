@@ -8,6 +8,7 @@
 #include <sstream>
 #include <vector>
 
+#include "narrow.h"
 #include "rekit/family_folder.h"
 
 #if defined(_WIN32)
@@ -72,9 +73,11 @@ std::string user_data_base() {
   std::string base = env("APPDATA");
   if (base.empty()) {
     PWSTR w = nullptr;
-    // Named even when it is not there yet (the default verifies it): the fallback makes it.
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY, nullptr, &w)) && w)
-      base = fs::path(w).string();
+    // Named even when it is not there yet (the default verifies it): the fallback makes it. A name outside the
+    // program's code page can't be the kit's narrow text (narrow.h): "", and the caller's next place decides.
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY, nullptr, &w)) && w &&
+        !narrow(fs::path(w), &base))
+      base.clear();
     CoTaskMemFree(w);
   }
   return base;
