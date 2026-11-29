@@ -874,6 +874,24 @@ TEST(setup_screen_test_run_has_no_network) {
   EXPECT(error.find("RE_KIT_TEST") != std::string::npos && !fs::exists(args_file));
 }
 
+// curl's whole reason read back (2026-11-28): read 256 bytes at a time, a line over 256 bytes lost its end on Windows
+// (SDL's read-ahead; setup_original.cpp kPipeRead). curl's own reason is at most 255 bytes (CURL_ERROR_SIZE), its
+// line "curl: (37) " and that: a file:// address that is not there, its path long enough to fill it, comes back whole.
+// (The loss is Windows's: on the Mac and Linux this passes with 256-byte reads too.)
+TEST(fetch_url_keeps_curls_whole_reason) {
+  std::string name = "a-missing-file-";
+  while (name.size() < 200) name += "with-a-long-name-";
+  const fs::path dir = fs::path(tmp("whole-reason")) / name;
+  const fs::path missing = dir / (name + ".zip");
+  std::string url = "file:///" + fs::absolute(missing).generic_string();
+  if (url.rfind("file:////", 0) == 0) url.erase(7, 1);  // a POSIX path's own '/'
+  std::string error;
+  bool stopped = false;
+  const bool ok = rekit::sdl::fetch_url(url, tmp("whole-reason.zip"), 0, 0, true, nullptr, &error, &stopped);
+  std::printf("  %zu bytes: %s\n", error.size(), error.c_str());
+  EXPECT(!ok && !stopped && error.size() >= 250 && error.rfind("Couldn't open file ", 0) == 0);
+}
+
 #if !defined(_WIN32)
 // A dropped download continues where it stopped (2026-11-27): a stand-in server on this computer sends half of a
 // 3 MB file and closes the connection; 5 s later the download asks from the part's end. A server that honors the

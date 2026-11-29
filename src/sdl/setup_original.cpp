@@ -27,6 +27,11 @@ namespace fs = std::filesystem;
 
 namespace rekit::sdl {
 
+// curl's words read at least SDL's 1024-byte read-ahead at a time: a smaller read on Windows goes through it, and SDL
+// 3.4.20 (SDL_iostream.c, windows_file_read) drops what the read-ahead still held when the pipe then has nothing more
+// (the launcher's sdl_update.cpp kPipeRead, 2026-11-28: a 334-byte status came back as its first 256).
+constexpr size_t kPipeRead = 4096;
+
 std::string curl_program() {
   std::error_code ec;
 #if defined(_WIN32)
@@ -102,13 +107,13 @@ bool fetch_url(const std::string& url, const std::string& to, uint64_t size, int
         return -2;
       }
       if (SDL_WaitProcess(p, false, &code)) break;
-      char buf[256];
+      char buf[kPipeRead];
       const size_t n = io ? SDL_ReadIO(io, buf, sizeof buf) : 0;
       said->append(buf, n);
       if (n == 0) SDL_Delay(50);
     }
     if (io)
-      for (char buf[256]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
+      for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
     SDL_DestroyProcess(p);
     return code;
   };
