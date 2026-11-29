@@ -323,6 +323,38 @@ bool move_loose_mac_app_at_start(const std::string& key, const std::string& name
 #endif
 }
 
+std::string disk_image_app(const std::string& mount, std::string* why) {
+  // The .apps and the other folders directly in `dir`; false (with `why`) when it can't be read or an .app is a link.
+  const auto entries = [why](const fs::path& dir, std::vector<fs::path>* apps, std::vector<fs::path>* folders) {
+    std::error_code ec;
+    fs::directory_iterator it(dir, ec);
+    for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      const fs::path& p = it->path();
+      const std::string name = p.filename().string();
+      if (name.empty() || name[0] == '.') continue;
+      std::error_code lec;
+      const bool link = it->is_symlink(lec);
+      const bool app = p.extension() == ".app";
+      if (link && app) return *why = p.string() + " is a link, not an app", false;
+      if (link || !it->is_directory(lec)) continue;
+      (app ? apps : folders)->push_back(p);
+    }
+    if (ec) return *why = dir.string() + " can't be read: " + ec.message(), false;
+    return true;
+  };
+  std::vector<fs::path> apps, folders;
+  if (!entries(mount, &apps, &folders)) return "";
+  if (apps.size() > 1) return *why = "it holds " + std::to_string(apps.size()) + " apps", "";
+  if (apps.size() == 1) return apps[0].string();
+  if (folders.empty()) return *why = "it holds no app", "";
+  if (folders.size() > 1) return *why = "it holds no app and " + std::to_string(folders.size()) + " folders", "";
+  std::vector<fs::path> inner_folders;
+  apps.clear();
+  if (!entries(folders[0], &apps, &inner_folders)) return "";
+  if (apps.size() != 1) return *why = folders[0].filename().string() + " holds " + std::to_string(apps.size()) + " apps", "";
+  return apps[0].string();
+}
+
 UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const std::string& user_folder, const std::string& file,
                              bool github, const std::string& to, const std::string& counts) {
   UpdateInstall r;
@@ -429,10 +461,13 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       std::string said;
       if (run_wait({"/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.string(), file}, &said) != 0)
         return fs::remove(mount, ec), r.words = "The update's disk image could not be opened.", r;
-      fs::path app;
-      for (const auto& e : fs::directory_iterator(mount, ec))
-        if (e.path().extension() == ".app" && !fs::is_symlink(e.symlink_status(ec))) app = e.path();
-      std::string why = "the disk image holds no app";
+      std::string why;
+      const fs::path app = disk_image_app(mount.string(), &why);
+      if (app.empty()) {
+        std::printf("rekit: update: the disk image %s: %s\n", file.c_str(), why.c_str());
+        append_update_log(user_folder, "the disk image " + fs::path(file).filename().string() + ": " + why);
+        why = "the update's disk image isn't laid out as expected";
+      }
       const bool ok = !app.empty() && swap_in(app.string(), target.string(), marker, &why);
       run_wait({"/usr/bin/hdiutil", "detach", "-force", mount.string()}, nullptr);
       fs::remove(mount, ec);

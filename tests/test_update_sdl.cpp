@@ -156,6 +156,80 @@ TEST(update_sdl_keep_now_backs_up_saves_made_after_the_start) {
 }
 
 #if REKIT_HAVE_LIBARCHIVE
+// A Mac update's disk image, read as the folder it mounts as: the flat layout (every release so far, the old-name
+// copies) and <Game>/<Game>.app, with what sits beside them (the Applications link, Read me.txt, dot names); refused:
+// no app, an app that is a link, two apps, two folders, a folder with no app or two.
+TEST(update_sdl_disk_image_app) {
+  const fs::path root = fs::path(REKIT_TEST_TMP) / "update-sdl" / "disk-image";
+  fs::remove_all(root);
+  std::error_code ec;
+  // Links need a right Windows may not give: those cases only where a link can be made.
+  fs::create_directories(root / "probe" / "to");
+  fs::create_directory_symlink(root / "probe" / "to", root / "probe" / "link", ec);
+  const bool links = !ec;
+  const auto image = [&](const std::string& name) {
+    const fs::path m = root / name;
+    put(m / "Read me.txt", "read me"), put(m / ".DS_Store", "x"), put(m / ".fseventsd" / "a.app" / "x", "x");
+    if (links) fs::create_directory_symlink(root / "probe" / "to", m / "Applications", ec);
+    return m;
+  };
+  const auto app = [](const fs::path& at) { put(at / "Contents" / "Info.plist", "plist"); return at; };
+  std::string why;
+
+  const fs::path flat = image("flat");
+  const fs::path flat_app = app(flat / "Demo.app");
+  EXPECT(rekit::sdl::disk_image_app(flat.string(), &why) == flat_app.string());
+
+  const fs::path folder = image("folder");
+  const fs::path inner = app(folder / "Demo" / "Demo.app");
+  put(folder / "Demo" / "rebuild-game-folder.txt", "game=demo");
+  put(folder / "Demo" / ".background" / "b.png", "b");
+  EXPECT(rekit::sdl::disk_image_app(folder.string(), &why) == inner.string());
+
+  // The root app wins over a folder beside it (a flat image with a stray folder).
+  const fs::path both = image("both");
+  const fs::path both_app = app(both / "Demo.app");
+  app(both / "Demo" / "Demo.app");
+  EXPECT(rekit::sdl::disk_image_app(both.string(), &why) == both_app.string());
+
+  const auto refused = [&](const fs::path& m, const std::string& said) {
+    why.clear();
+    const std::string got = rekit::sdl::disk_image_app(m.string(), &why);
+    EXPECT(got.empty());
+    EXPECT(why.find(said) != std::string::npos);
+    if (!got.empty() || why.find(said) == std::string::npos) std::printf("  %s: got \"%s\", why \"%s\"\n", m.filename().string().c_str(), got.c_str(), why.c_str());
+  };
+  refused(image("empty"), "holds no app");
+  const fs::path two = image("two-apps");
+  app(two / "Demo.app"), app(two / "Other.app");
+  refused(two, "holds 2 apps");
+  const fs::path folders = image("two-folders");
+  app(folders / "Demo" / "Demo.app"), app(folders / "Other" / "Other.app");
+  refused(folders, "2 folders");
+  const fs::path none = image("folder-no-app");
+  put(none / "Demo" / "Read me.txt", "x");
+  refused(none, "Demo holds 0 apps");
+  const fs::path in_two = image("folder-two-apps");
+  app(in_two / "Demo" / "Demo.app"), app(in_two / "Demo" / "Other.app");
+  refused(in_two, "Demo holds 2 apps");
+  refused(root / "not-there", "can't be read");
+  if (links) {
+    const fs::path elsewhere = app(root / "elsewhere" / "Demo.app");
+    const fs::path linked = image("app-link");
+    fs::create_directory_symlink(elsewhere, linked / "Demo.app", ec);
+    refused(linked, "is a link");
+    const fs::path inner_link = image("folder-app-link");
+    fs::create_directories(inner_link / "Demo");
+    fs::create_directory_symlink(elsewhere, inner_link / "Demo" / "Demo.app", ec);
+    refused(inner_link, "is a link");
+    // A folder that is a link is not the game's folder: not followed, not counted.
+    const fs::path folder_link = image("folder-link");
+    fs::create_directory_symlink(elsewhere.parent_path(), folder_link / "Demo", ec);
+    refused(folder_link, "holds no app");
+  }
+  fs::remove_all(root, ec);
+}
+
 TEST(update_sdl_install_folder) {
   Env env;
   env.set("RE_KIT_TEST", nullptr);

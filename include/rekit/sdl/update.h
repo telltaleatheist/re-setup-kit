@@ -105,6 +105,13 @@ struct UpdateInstall {
 UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const std::string& user_folder, const std::string& file,
                              bool github, const std::string& to, const std::string& counts);
 
+// The app a Mac update's disk image holds, mounted at `mount` (DESIGN.md, Release file names): the one .app directly in
+// it (every release up to 2026-11-28, still the old-name copies), else the one .app directly in its one folder (the
+// <Game>/<Game>.app layout). Files, links that are not apps (the Applications link) and names starting with '.'
+// (.background, .DS_Store, .fseventsd) are not counted. "" with `why` (for the log) when it holds none, an .app that is
+// a link, two apps, or two folders. Any system: it reads folders only (install_update mounts the image).
+std::string disk_image_app(const std::string& mount, std::string* why);
+
 // A start: the update note an earlier UPDATE NOW left, taken, and its count sent when this program is the version it
 // installed (blocking, capped at 10 s, `go_on` false stops it; nothing in a test run). Returns the version that update
 // meant to reach when this program is still older (the update did not finish: a declined Windows prompt), else "".

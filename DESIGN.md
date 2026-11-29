@@ -1016,6 +1016,13 @@ Names from 2026-11-28: `<Name>-v<version>-<platform>` and
 `<Name>-Setup-v<version>.exe`, with no tag prefix repeated: Mech3, Mech3-PM,
 Mech1-Remake, Mech1, Inception, Inception-Remake, Revenge, BattleTech-Launcher.
 
+A Mac disk image (2026-11-28) holds the game's folder `<Game>/` with the app inside, the Applications link and
+`Read me.txt`, so the folder dragged to Applications is the game's (Where a game lives). A released kit's update
+takes only an .app at the image's root, so the old-name copies stay flat (the app at the root): a separate image of
+the same signed app, never a byte copy of the new one. The update (`disk_image_app`) takes the root .app, else the one
+.app in the one folder; files, other links and dot names are not counted; an .app that is a link, two apps or two
+folders are refused, the detail in the update log.
+
 ## Settings (2026-11-28)
 
 The kit's tunable values live in data, not in the code (`rekit/settings.h`, `assets/setup-kit-settings.json`):
