@@ -207,9 +207,10 @@ Nothing is fetched unless the catalog lists a source and the player asks.
   COPY INSTEAD), with no question. A copy with something to say (its files
   missing or damaged, an unknown edition: the recipe's `asks_first`, else
   a find with no version) stops on the confirm screen in the setup window
-  instead, with the game's words for it: it may still be usable. None found, the catalog's download
-  starts at once in the same small window, then installs. A failure, a
-  cancel, the link or no source opens the setup window (an ordinary
+  instead, with the game's words for it: it may still be usable. None found, the
+  same small window offers the catalog's download and waits: nothing is
+  downloaded until the player clicks DOWNLOAD (2026-11-29), then it installs.
+  A failure, a cancel, the link or no source opens the setup window (an ordinary
   window, never fullscreen, so the system's pickers behave) on GAME FILES:
   FOUND ON THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A
   FOLDER, SEARCH AGAIN) and DOWNLOAD THEM. A game that already has its

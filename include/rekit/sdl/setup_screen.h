@@ -4,9 +4,10 @@
 // in, and the look is the game's theme over the launcher's (Theme). It returns the launcher contract's exit.
 //
 // A fresh setup (no files in use, nothing to look at first) shows no menu the usual way (2026-11-27): a copy found on
-// this computer is used at once, else the catalog's original files download at once, each in a small window (what
-// is coming, its size, the progress, CANCEL and USE MY OWN COPY INSTEAD); the game's files in, it ends ready. A look or
-// download that fails or is cancelled, the link, or no source turn it into the setup window, on GAME FILES: FOUND ON
+// this computer is used at once in a small window (what is coming, its size, the progress, CANCEL and USE MY OWN COPY
+// INSTEAD); none found, the small window offers the catalog's original files and waits: they download only when the
+// player clicks DOWNLOAD (2026-11-29). The game's files in, it ends ready. A look or download that fails or is
+// cancelled, the link, CANCEL or no source turn it into the setup window, on GAME FILES: FOUND ON
 // THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A FOLDER, SEARCH AGAIN) and DOWNLOAD THEM. Choosing
 // again (files in use), a find to look at first and REKIT_SETUP_FIND open the setup window at once. It is always an
 // ordinary window, never fullscreen, so the system's pickers behave.
@@ -141,9 +142,9 @@ struct Game {
   // keys (64 hex digits) its signature (<address>.sig, DESIGN.md, Signed data) must check against: the first that does
   // is used, an unsigned or wrongly signed one passed over; `original_key` the game's entry in it. When that entry
   // lists "original" (or "compact") sources, a fresh setup (no files in use) with no copy found on this computer
-  // downloads at once in the small window ("GETTING THE ORIGINAL GAME FILES", from <note>, <size>); the setup window
-  // offers it again under DOWNLOAD THEM. The first source that comes whole and matches its SHA-256 is installed at
-  // once, and deleted after. No address, no key or no entry key: none asked for. A test run (RE_KIT_TEST=1) asks none.
+  // offers them in the small window (<size>, from <note>; CANCEL, DOWNLOAD), and the setup window under DOWNLOAD THEM;
+  // nothing is downloaded until the player clicks DOWNLOAD (2026-11-29). The first source that comes whole and matches
+  // its SHA-256 is installed at once, and deleted after. No address, no key or no entry key: none asked for. A test run (RE_KIT_TEST=1) asks none.
   std::vector<std::string> original_catalogs, catalog_keys;
   std::string original_key;
   // The files each of those sources unpacks to (rekit/shared_original.h; parse_source_files of the list

@@ -381,8 +381,8 @@ TEST(setup_screen_find_hook_after_the_walk) {
   }
 }
 
-// The first start with no copy found downloads the catalog's original files at once in the small window (2026-11-27):
-// the first whole, matching source looked at and installed as a pick, the next tried after a bad one, the file deleted
+// The first start with no copy found offers the catalog's original files in the small window, downloaded only on a click
+// of DOWNLOAD (2026-11-29; REKIT_SETUP_DOWNLOAD clicks it here; setup_screen_first_start_uses_a_copy_or_offers): the first whole, matching source looked at and installed as a pick, the next tried after a bad one, the file deleted
 // after, and a folder of that name that is not the kit's never written to. A failure, or no source, opens the setup
 // window (DOWNLOAD THEM offering the download again when there is one). file:/// sources stand in for https:// ones
 // (REKIT_SETUP_ALLOW_FILE).
@@ -424,7 +424,8 @@ TEST(setup_screen_downloads_the_original_files) {
     Run run;
     Env env;
     env.set("REKIT_SETUP_ALLOW_FILE", "1");
-    env.set("REKIT_SETUP_FRAMES", "40");  // no REKIT_SETUP_GO or DOWNLOAD: the first start downloads and installs alone
+    env.set("REKIT_SETUP_FRAMES", "40");
+    env.set("REKIT_SETUP_DOWNLOAD", "1");  // the offer's DOWNLOAD clicked
     const std::string args_file = tmp(std::string("original-args-") + c.name + ".txt");
     fs::remove(args_file);
     env.set("REKIT_CURL_ARGS_TO", args_file.c_str());
@@ -450,9 +451,10 @@ TEST(setup_screen_downloads_the_original_files) {
     EXPECT(r.exit == (c.installed ? rekit::kSetupReady : rekit::kSetupCancelled) && run.installs == (c.installed ? 1 : 0));
     const std::string said = c.foreign ? "original: none offered: " + dir.string() + " " + c.said : c.said;
     EXPECT(said.empty() || run.has(said));
-    // A fresh setup searches first (none here); with a catalog it waits in the small window for its answer.
+    // A fresh setup searches first (none here); with a catalog it waits in the small window for its answer, then its offer.
     EXPECT(run.has("start: no copy found on this computer") && c.configured == run.has("window small"));
     EXPECT(c.configured == run.has("screen asking: USE MY OWN COPY INSTEAD, CANCEL"));
+    EXPECT(c.offered == run.has("screen offer: USE MY OWN COPY INSTEAD, CANCEL, DOWNLOAD"));
     EXPECT(c.offered == run.has("work: GETTING THE ORIGINAL GAME FILES") && c.configured == run.starts("original: "));
     if (!c.installed) {  // the setup window, offering the download again after one that failed
       EXPECT(run.has("window full") && run.has(std::string("screen files: PICK A FILE, PICK A FOLDER, SEARCH AGAIN, ") + (c.offered ? "DOWNLOAD, " : "") + "QUIT"));
@@ -744,9 +746,10 @@ TEST(setup_screen_hidden_needs_no_display) {
 }
 
 // The first start (2026-11-27): a copy on this computer is used at once in the small window, looked at and installed
-// with no confirm, and the download never asked about, even with the catalog offering one; none found, the catalog's
-// download starts at once in the small window and installs. Neither opens the setup window.
-TEST(setup_screen_first_start_uses_a_copy_or_downloads) {
+// with no confirm, and the download never asked about, even with the catalog offering one; none found, the small window
+// offers the catalog's download and waits: only DOWNLOAD clicked downloads and installs (2026-11-29). Neither opens the
+// setup window.
+TEST(setup_screen_first_start_uses_a_copy_or_offers) {
   const std::string disk = "a disk", sum = rekit::sha256_hex(reinterpret_cast<const uint8_t*>(disk.data()), disk.size());
   const std::string served = tmp("first-served"), copy = tmp("first-copy");
   put(fs::path(served) / "demo.adf", disk);
@@ -769,6 +772,7 @@ TEST(setup_screen_first_start_uses_a_copy_or_downloads) {
       Game g = finder(run, asked);
       if (here) g.search = [copy] { return copy; };
       if (catalog) g.original_catalogs = {file_url(cat)}, g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
+      if (!here) env.set("REKIT_SETUP_DOWNLOAD", "1");  // the offer's DOWNLOAD clicked
       SetupOptions o = options(run, tmp(std::string("u-first-") + (here ? "here" : "none") + (catalog ? "-c" : "")));
       o.temp_dir = tmp(std::string("first-tmp-") + (here ? "here" : "none"));
       const SetupResult r = go(run, g, Theme{}, o);
@@ -780,11 +784,29 @@ TEST(setup_screen_first_start_uses_a_copy_or_downloads) {
         EXPECT(!run.has("work: GETTING THE ORIGINAL GAME FILES"));
       } else {
         EXPECT(run.has("start: no copy found on this computer") && run.has("original: 1 sources offered"));
+        EXPECT(run.has("screen offer: USE MY OWN COPY INSTEAD, CANCEL, DOWNLOAD"));
         EXPECT(run.has("work: GETTING THE ORIGINAL GAME FILES") && run.has("original: demo.adf deleted"));
       }
       if (r.exit != rekit::kSetupReady) run.dump();
     }
   }
+  // None here and nothing clicked: the offer waits in the small window to the end, nothing fetched or installed.
+  std::printf("  none here, a catalog, no click\n");
+  Run run;
+  Env env;
+  env.set("REKIT_SETUP_ALLOW_FILE", "1");
+  env.set("REKIT_SETUP_FRAMES", "40");
+  std::vector<std::string> asked;
+  Game g = finder(run, asked);
+  g.original_catalogs = {file_url(cat)}, g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
+  SetupOptions o = options(run, tmp("u-first-none-waits"));
+  o.temp_dir = tmp("first-tmp-none-waits");
+  const SetupResult r = go(run, g, Theme{}, o);
+  EXPECT(r.exit == rekit::kSetupCancelled && run.installs == 0 && !fs::exists(o.default_out));
+  EXPECT(run.has("window small") && !run.has("window full") && run.has("screen offer: USE MY OWN COPY INSTEAD, CANCEL, DOWNLOAD"));
+  EXPECT(run.has("question No copy of Demo Game was found on this computer. Download the original game files?"));
+  EXPECT(!run.starts("work: ") && !run.starts("original: downloaded") && !fs::exists(fs::path(o.temp_dir) / "rekit-original-demo" / "demo.adf"));
+  if (!run.has("screen offer: USE MY OWN COPY INSTEAD, CANCEL, DOWNLOAD")) run.dump();
 }
 
 // The first start's copy with something to say (its files missing or damaged, an unknown edition; 2026-11-27): not

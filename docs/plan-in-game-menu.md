@@ -29,10 +29,11 @@ through its recipe and theme.
   starts (a count kept in the game's user folder), then no more.
 - **No game files yet, the usual way (no menu at all):** the game finds
   them by itself. A copy found on this computer (an install, a disc in a
-  drive) is used at once. With none found, the original files download at
-  once from the catalog's sources, in a small window showing what is coming,
-  its size, the progress and CANCEL, plus a USE MY OWN COPY INSTEAD link.
-  Then the game starts. Most players never see the menu below.
+  drive) is used at once, in a small window showing what is coming, the
+  progress and CANCEL, plus a USE MY OWN COPY INSTEAD link. With none
+  found, the same small window offers the original files from the
+  catalog's sources (their size and where from) and waits: they download
+  only when the player clicks DOWNLOAD (2026-11-29). Then the game starts. Most players never see the menu below.
 - **The fallback:** a download that fails or is canceled, a player who
   chooses USE MY OWN COPY, or no source for this computer: the same menu opens as
   an ordinary window (never fullscreen), on GAME FILES, in the same look,

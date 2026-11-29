@@ -149,6 +149,7 @@ class Screen {
   void finish_needs();
   void draw_needs();
   std::string needs_question() const;
+  std::string offer_question() const;
   int row_y(size_t row) const;  // WHAT <GAME> NEEDS: a row's top (a found row is short, a missing one has its buttons)
   void ask_catalog();
   void offer_download();
@@ -213,7 +214,6 @@ class Screen {
   std::mutex catalog_m_;
   std::atomic<bool> catalog_done_{false}, stop_{false};
   bool catalog_wanted_ = false, catalog_asked_ = false, auto_download_ = false, allow_file_ = false;
-  bool download_at_once_ = false;  // the first start with none found: the offer downloads as it comes
   std::vector<OriginalSource> catalog_answer_, offer_;  // the thread's answer; the sources offered
   std::string catalog_why_, original_dir_, downloaded_;  // downloaded_: the fetched file, deleted after its look/install
   // Game::needs: a row each, in order.
@@ -291,6 +291,11 @@ void Screen::layout() {
     name = needs_asked_ ? "needs-asking" : "needs-ask";
     add(kNeedLater, {kSmallW - 24 - 140 - 12 - 120, 212, 120, 36}, "NOT NOW");
     if (!needs_asked_) add(kNeedGet, {kSmallW - 24 - 140, 212, 140, 36}, "DOWNLOAD", kPrimary);
+  } else if (small_ && screen_ == kAsking && !work_ && !offer_.empty()) {  // the offer's question: CANCEL, DOWNLOAD
+    name = "offer";
+    add(kOwnCopy, {24, 212, 250, 36}, "USE MY OWN COPY INSTEAD", kLink);
+    add(kCancel, {kSmallW - 24 - 140 - 12 - 120, 212, 120, 36}, "CANCEL");
+    add(kDownload, {kSmallW - 24 - 140, 212, 140, 36}, "DOWNLOAD", kPrimary);
   } else if (small_) {  // the small window: the link at the left, CANCEL at the right
     name = screen_ == kAsking ? "asking" : "work";
     add(kOwnCopy, {24, 212, 250, 36}, needs_on_ ? "PICK THEM MYSELF" : "USE MY OWN COPY INSTEAD", kLink);
@@ -345,6 +350,7 @@ void Screen::layout() {
   say("status %s", status_.empty() ? "(none)" : status_);
   if (screen_ == kFiles && !small_ && !o_.notice.empty()) say("notice %s", o_.notice);
   if (screen_ == kNeedAsk && small_ && !needs_asked_ && !work_) say("question %s", needs_question());
+  if (screen_ == kAsking && small_ && !offer_.empty() && !work_) say("question %s", offer_question());
   if (screen_ == kNeeds && !small_)
     for (size_t i = 0; i < rows_.size(); ++i)
       say("row %s", g_.needs[i].title + ": " + (rows_[i].where.empty() ? "missing, " + rows_[i].why : "found at " + rows_[i].where));
@@ -472,7 +478,7 @@ void Screen::draw_progress(int x, int y, int w, bool small) {
     std::lock_guard<std::mutex> g(work_->m);
     p = work_->progress, title = work_->title, sub = work_->sub;
   } else if (screen_ == kAsking) {
-    title = "GETTING THE ORIGINAL GAME FILES", sub = "Asking the game's catalog...";
+    title = "NO COPY FOUND", sub = "Asking the game's catalog...";
   } else if (screen_ == kNeedAsk) {
     title = "GETTING READY", sub = "Asking the game's catalog for the other games' files...";
   }
@@ -521,6 +527,12 @@ void Screen::draw() {
       for (const NeedRow& r : rows_)
         if (r.where.empty() && !r.sources.empty()) size += r.sources.front().size, note = note.empty() ? r.sources.front().note : note;
       body_.draw(ren_, detail::megabytes(size) + (note.empty() ? std::string() : "  \xC2\xB7  from " + note), 14, t_.dim, 24,
+                 std::min(108 + th + 14, 190), -1);
+    } else if (screen_ == kAsking && !work_ && !offer_.empty()) {  // the catalog's offer, waiting for DOWNLOAD
+      title_.draw(ren_, "NO COPY FOUND", 20, t_.accent, 24, 86, -1);
+      const int th = body_.draw_wrapped(ren_, offer_question(), 15, t_.text, 24, 108, w - 48, -1);
+      const OriginalSource& o = offer_.front();
+      body_.draw(ren_, detail::megabytes(o.size) + (o.note.empty() ? std::string() : "  \xC2\xB7  from " + o.note), 14, t_.dim, 24,
                  std::min(108 + th + 14, 190), -1);
     } else {
       draw_progress(24, 86, w - 48, true);
@@ -723,8 +735,8 @@ void Screen::ask_catalog() {
   });
 }
 
-// The catalog's answer, once: its sources offered under DOWNLOAD THEM (downloading at once in the first start's
-// small window), or why none are.
+// The catalog's answer, once: its sources offered under DOWNLOAD THEM (in the first start's small window, its question),
+// downloaded only when the player clicks DOWNLOAD (2026-11-29), or why none are.
 void Screen::offer_download() {
   catalog_asked_ = false;
   if (catalog_th_.joinable()) catalog_th_.join();
@@ -733,18 +745,15 @@ void Screen::offer_download() {
     offer_ = catalog_answer_;
     if (offer_.empty()) say("original: none offered: %s", catalog_why_);
   }
-  const bool at_once = download_at_once_;
-  download_at_once_ = false;
   if (offer_.empty()) {
     tidy_original_dir(original_dir_), original_dir_.clear();
-    if (at_once && screen_ == kAsking) to_full("No copy of " + g_.title + " was found on this computer, and none can be downloaded now.", true);
+    if (screen_ == kAsking) to_full("No copy of " + g_.title + " was found on this computer, and none can be downloaded now.", true);
     else if (screen_ == kFiles) layout();
     return;
   }
   say("original: %s sources offered", std::to_string(offer_.size()));
-  if (at_once && screen_ == kAsking) return start_download();
-  if (screen_ == kFiles) layout();
-  if (auto_download_ && screen_ == kFiles && !work_) auto_download_ = false, activate(kDownload);
+  if (screen_ == kFiles || screen_ == kAsking) layout();
+  if (auto_download_ && (screen_ == kFiles || screen_ == kAsking) && !work_) auto_download_ = false, activate(kDownload);
 }
 
 // "From the Internet Archive · 625 MB": the first source's, the one tried first.
@@ -1058,6 +1067,11 @@ std::string Screen::needs_question() const {
   return (g_.needed_by.empty() ? g_.title : g_.needed_by) + " also needs " + list + " game files. Download them?";
 }
 
+// The first start's question when none was found and the catalog offers the original files.
+std::string Screen::offer_question() const {
+  return "No copy of " + g_.title + " was found on this computer. Download the original game files?";
+}
+
 void Screen::draw_needs() {
   title_.draw(ren_, title_.fit("WHAT " + upper(g_.needed_by.empty() ? g_.title : g_.needed_by) + " NEEDS", 22, kCw), 22, t_.accent, kCx, 104, -1);
   panel(124, 58, upper(g_.title).c_str());
@@ -1222,8 +1236,7 @@ void Screen::activate(int id) {
     case kOwnCopy:
       if (work_) {
         own_copy_ = true, work_->cancel = true;
-      } else {  // asking the catalog: its answer still comes, under DOWNLOAD THEM
-        download_at_once_ = false;
+      } else {  // asking the catalog, or its offer: under DOWNLOAD THEM in the setup window
         to_full("Pick your own copy: " + what_to_pick() + ".", true);
       }
       break;
@@ -1266,7 +1279,7 @@ void Screen::activate(int id) {
     }
     case kCancel:
       if (work_) work_->cancel = true;
-      else if (screen_ == kAsking) download_at_once_ = false, to_full("No copy of " + g_.title + " was found on this computer.", true);
+      else if (screen_ == kAsking) to_full("No copy of " + g_.title + " was found on this computer.", true);
       break;
     case kBack:
       if (screen_ == kConfirm) {
@@ -1512,8 +1525,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   } else if (small_ && !found_here_.empty()) {  // the first start: the copy found used at once
     use_found_ = looking_found_ = true;
     look_at(found_here_);
-  } else if (small_) {  // none found: the catalog's download, once it answers
-    download_at_once_ = true;
+  } else if (small_) {  // none found: the catalog's offer, once it answers, waiting for DOWNLOAD
     screen_ = kAsking, layout();
   } else {
     if (fresh) status_ = "No copy of " + g_.title + " was found on this computer.", status_good_ = true;
