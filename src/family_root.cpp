@@ -72,7 +72,9 @@ std::string user_data_base() {
   std::string base = env("APPDATA");
   if (base.empty()) {
     PWSTR w = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &w)) && w) base = fs::path(w).string();
+    // Named even when it is not there yet (the default verifies it): the fallback makes it.
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY, nullptr, &w)) && w)
+      base = fs::path(w).string();
     CoTaskMemFree(w);
   }
   return base;
