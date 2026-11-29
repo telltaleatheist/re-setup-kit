@@ -21,7 +21,7 @@
 //
 // A game without the hook answers done, not ok, "not a setup this game answers", and exits kSetupFailed, as does any
 // other `--<verb>` (2026-11-28): one this kit does not know, or a known one missing its pick. Only a first word that is
-// not a verb (none, or one of the start options a launcher passes: kPlayOptions' and --with, or --then-play, the
+// not a verb (none, or one of the start options a launcher passes: kPlayOptionNames (rekit/status.h) and --with, or --then-play, the
 // in-game menu's CHANGE) is the screen's.
 //
 // Each prints SetupMessage lines (rekit/status.h) on stdout, the last one `done`, and exits kSetupReady, kSetupCancelled

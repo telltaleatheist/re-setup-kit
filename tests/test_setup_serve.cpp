@@ -136,6 +136,13 @@ TEST(setup_is_served_without_a_screen) {
   EXPECT(!rekit::sdl::serves_setup({}) && !rekit::sdl::serves_setup({"x"}) && !rekit::sdl::serves_setup({"--write-dir", "x"}) &&
          !rekit::sdl::serves_setup({"--windowed"}) && !rekit::sdl::serves_setup({"--with", "a=b"}) &&
          !rekit::sdl::serves_setup({"--then-play"}));  // the screen's (--then-play: the in-game menu's CHANGE)
+  // The start options a "play": 1 game takes (rekit/status.h, the one list): each is the screen's, never a verb.
+  const std::vector<std::string> play(rekit::kPlayOptionNames.begin(), rekit::kPlayOptionNames.end());
+  EXPECT((play == std::vector<std::string>{"--windowed", "--window", "--nosound", "--hidden", "--write-dir", "--ready-file"}));
+  for (const std::string& option : play) {
+    EXPECT(!rekit::sdl::serves_setup({option}) && !rekit::sdl::serves_setup({option, "x"}));
+    EXPECT(!rekit::sdl::serves_setup({option, "--describe"}));  // a start option first: the screen, whatever follows
+  }
   EXPECT(rekit::sdl::serves_setup({"--describe"}) && rekit::sdl::serves_setup({"--search"}) && rekit::sdl::serves_setup({"--install", "x"}));
   // A verb this kit does not know (a later launcher's), or a known one without its pick: answered, never the screen
   // or the game (every release before 2026-11-28 started the game on --shared).

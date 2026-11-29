@@ -40,8 +40,9 @@ bool known_verb(const std::vector<std::string>& args) {
 
 bool serves_setup(const std::vector<std::string>& args) {
   if (args.empty() || args[0].rfind("--", 0) != 0) return false;
-  for (const char* start : {"--windowed", "--window", "--nosound", "--hidden", "--write-dir", "--ready-file", "--with", "--then-play"})
-    if (args[0] == start) return false;  // the screen, opened with the launcher's start options (kPlayOptions) or for CHANGE
+  for (const char* start : rekit::kPlayOptionNames)
+    if (args[0] == start) return false;  // the screen, opened with the launcher's start options
+  if (args[0] == "--with" || args[0] == "--then-play") return false;  // the screen's too: a pick given, or CHANGE
   return true;  // a verb: answered, a later one this kit does not know too ("not a setup this game answers")
 }
 

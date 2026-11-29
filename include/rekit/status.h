@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -45,10 +46,13 @@ constexpr int kServedSetup = 1;
 // asks a game only the verbs its status names, since every release before this one started the game on a verb it did
 // not know. >= kServedSetup still means the rest. A game fills it with rekit::sdl::served_setup (setup_serve.h).
 constexpr int kServedShared = 2;
-// A game whose status says `"play": 1` takes, besides its own: --windowed, --window WxH, --nosound, --hidden,
-// --write-dir DIR, and --ready-file FILE (FILE made at its first frame; FILE.status, when there, one line for the
-// player while it loads). A launcher passes them and may close at the first frame; without it, the game starts plain.
+// A game whose status says `"play": 1` takes, besides its own, the start options in kPlayOptionNames: --windowed,
+// --window WxH, --nosound, --hidden, --write-dir DIR, and --ready-file FILE (FILE made at its first frame; FILE.status,
+// when there, one line for the player while it loads). A launcher passes them and may close at the first frame;
+// without it, the game starts plain. The one list of them: rekit::sdl::serves_setup reads it too (2026-11-29).
 constexpr int kPlayOptions = 1;
+inline constexpr std::array<const char*, 6> kPlayOptionNames = {"--windowed", "--window",    "--nosound",
+                                                                "--hidden",   "--write-dir", "--ready-file"};
 constexpr int kServedUpdate = 1;
 
 std::string state_name(Status::State s);  // "missing", "ready", "incomplete"
