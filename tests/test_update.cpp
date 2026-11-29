@@ -186,7 +186,9 @@ TEST(update_swap_in_keeps_what_stays) {
   for (const std::string& line : said) std::printf("  mend: %s\n", line.c_str());
   EXPECT(said.size() == 2 && read(dir / "Game" / "install" / "a.dat") == "original" && read(dir / "Game" / "saves" / "s1") == "save");
   EXPECT(rekit::mend_stay((dir / "Game").string(), stay, "demo.exe").empty());  // once
-  // The next swap then clears the leftovers (they are the game's) and keeps install/.
+  // The next swap then clears the leftovers (they are the game's) and keeps install/. Its source made here too: the
+  // part-way case above is POSIX only (2026-11-28: on Windows this swapped from a folder never made).
+  put(dir / "fresh2" / "demo.exe", "newest");
   EXPECT(rekit::swap_in((dir / "fresh2").string(), (dir / "Game").string(), "demo.exe", &error, stay));
   EXPECT(read(dir / "Game" / "demo.exe") == "newest" && read(dir / "Game" / "install" / "a.dat") == "original");
   // A stranger's Game.new (no demo.exe) is not taken from.

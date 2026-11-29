@@ -1,6 +1,7 @@
 #pragma once
 // A world on disk for the update checks (test_update_sdl.cpp, test_update_menu.cpp): file:/// stand-ins for a signed
 // catalog, two homes and their releases, signed with test keys. SDL's copy of the environment set and put back.
+#include "file_url.h"
 #include <SDL3/SDL.h>
 
 #include <filesystem>
@@ -42,10 +43,7 @@ inline std::string read(const fs::path& p) {
   std::ifstream f(p, std::ios::binary);
   return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
-inline std::string url(const fs::path& p) {  // file:///C:/... on Windows (the kit takes file:/// only)
-  const std::string g = p.generic_string();
-  return (g.rfind('/', 0) == 0 ? "file://" : "file:///") + g;
-}
+inline std::string url(const fs::path& p) { return file_url(p); }
 inline std::string sha(const std::string& s) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
 
 // A world on disk: a catalog signed by key 1 with two homes keyed as the live catalog keys them ("om" the mirror first,

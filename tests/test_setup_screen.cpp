@@ -20,6 +20,7 @@
 #endif
 
 #include "check.h"
+#include "file_url.h"
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
 #include "rekit/shared_original.h"
@@ -390,7 +391,7 @@ TEST(setup_screen_downloads_the_original_files) {
   const std::string served = tmp("original-served");
   put(fs::path(served) / "demo.adf", disk);
   const auto src = [&](const std::string& file, const std::string& s, size_t size) {
-    return "{\"url\": \"file://" + (fs::path(served) / file).generic_string() + "\", \"sha256\": \"" + s + "\", \"size\": " +
+    return "{\"url\": \"" + file_url(fs::path(served) / file) + "\", \"sha256\": \"" + s + "\", \"size\": " +
            std::to_string(size) + ", \"name\": \"demo.adf\", \"note\": \"The demo's disk\"}";
   };
   struct Case {
@@ -439,8 +440,8 @@ TEST(setup_screen_downloads_the_original_files) {
     std::vector<std::string> asked;
     Game g = finder(run, asked);
     if (c.configured) {
-      if (c.after_bad) g.original_catalogs.push_back("file://" + fs::path(bad_cat).generic_string());
-      g.original_catalogs.push_back("file://" + fs::path(cat).generic_string());
+      if (c.after_bad) g.original_catalogs.push_back(file_url(bad_cat));
+      g.original_catalogs.push_back(file_url(cat));
       g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
     }
     SetupOptions o = options(run, tmp(std::string("u-original-") + c.name));
@@ -476,11 +477,11 @@ TEST(setup_screen_downloads_the_original_files) {
         return at != std::string::npos && from != std::string::npos &&
                a.substr(from, at - from + 1).find("\n--header\nCache-Control: no-cache\n--header\nPragma: no-cache\n") != std::string::npos;
       };
-      const std::string cu = "file://" + fs::path(cat).generic_string();
-      EXPECT(fresh(cu) && fresh(cu + ".sig") && a.find("demo.adf\n") != std::string::npos && !fresh("file://" + (fs::path(served) / "demo.adf").generic_string()));
+      const std::string cu = file_url(cat);
+      EXPECT(fresh(cu) && fresh(cu + ".sig") && a.find("demo.adf\n") != std::string::npos && !fresh(file_url(fs::path(served) / "demo.adf")));
     }
-    if (c.signer == 0) EXPECT(run.starts("original: none offered: file://" + fs::path(cat).generic_string() + ": no signature ("));
-    if (c.signer == 3) EXPECT(run.has("original: none offered: file://" + fs::path(cat).generic_string() + ": its signature does not check against the game's keys"));
+    if (c.signer == 0) EXPECT(run.starts("original: none offered: " + file_url(cat) + ": no signature ("));
+    if (c.signer == 3) EXPECT(run.has("original: none offered: " + file_url(cat) + ": its signature does not check against the game's keys"));
     if ((!said.empty() && !run.has(said)) || std::string(c.name) == "good") run.dump();
   }
 }
@@ -750,8 +751,8 @@ TEST(setup_screen_first_start_uses_a_copy_or_downloads) {
   const std::string served = tmp("first-served"), copy = tmp("first-copy");
   put(fs::path(served) / "demo.adf", disk);
   put(fs::path(copy) / "demo.adf", disk);
-  const std::string text = "{\"revision\": 4, \"games\": [{\"key\": \"demo\", \"name\": \"Demo Game\", \"original\": [{\"url\": \"file://" +
-                           (fs::path(served) / "demo.adf").generic_string() + "\", \"sha256\": \"" + sum +
+  const std::string text = "{\"revision\": 4, \"games\": [{\"key\": \"demo\", \"name\": \"Demo Game\", \"original\": [{\"url\": \"" +
+                           file_url(fs::path(served) / "demo.adf") + "\", \"sha256\": \"" + sum +
                            "\", \"size\": " + std::to_string(disk.size()) + ", \"name\": \"demo.adf\", \"note\": \"the Internet Archive\"}]}]}";
   const std::string cat = tmp("first.json");
   put(cat, text);
@@ -767,7 +768,7 @@ TEST(setup_screen_first_start_uses_a_copy_or_downloads) {
       std::vector<std::string> asked;
       Game g = finder(run, asked);
       if (here) g.search = [copy] { return copy; };
-      if (catalog) g.original_catalogs = {"file://" + fs::path(cat).generic_string()}, g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
+      if (catalog) g.original_catalogs = {file_url(cat)}, g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
       SetupOptions o = options(run, tmp(std::string("u-first-") + (here ? "here" : "none") + (catalog ? "-c" : "")));
       o.temp_dir = tmp(std::string("first-tmp-") + (here ? "here" : "none"));
       const SetupResult r = go(run, g, Theme{}, o);
@@ -883,8 +884,7 @@ TEST(fetch_url_keeps_curls_whole_reason) {
   while (name.size() < 200) name += "with-a-long-name-";
   const fs::path dir = fs::path(tmp("whole-reason")) / name;
   const fs::path missing = dir / (name + ".zip");
-  std::string url = "file:///" + fs::absolute(missing).generic_string();
-  if (url.rfind("file:////", 0) == 0) url.erase(7, 1);  // a POSIX path's own '/'
+  const std::string url = file_url(fs::absolute(missing));
   std::string error;
   bool stopped = false;
   const bool ok = rekit::sdl::fetch_url(url, tmp("whole-reason.zip"), 0, 0, true, nullptr, &error, &stopped);
@@ -965,8 +965,8 @@ TEST(setup_screen_shares_another_games_original_files) {
   const std::string disk = "a disk", sum = rekit::sha256_hex(reinterpret_cast<const uint8_t*>(disk.data()), disk.size());
   const std::string served = tmp("share-served");
   put(fs::path(served) / "demo.adf", disk);
-  const std::string text = "{\"revision\": 4, \"games\": [{\"key\": \"demo\", \"name\": \"Demo Game\", \"original\": [{\"url\": \"file://" +
-                           (fs::path(served) / "demo.adf").generic_string() + "\", \"sha256\": \"" + sum +
+  const std::string text = "{\"revision\": 4, \"games\": [{\"key\": \"demo\", \"name\": \"Demo Game\", \"original\": [{\"url\": \"" +
+                           file_url(fs::path(served) / "demo.adf") + "\", \"sha256\": \"" + sum +
                            "\", \"size\": " + std::to_string(disk.size()) + ", \"name\": \"demo.adf\", \"note\": \"the Internet Archive\"}]}]}";
   const std::string cat = tmp("share.json");
   put(cat, text);
@@ -997,7 +997,7 @@ TEST(setup_screen_shares_another_games_original_files) {
     env.set("REKIT_SETUP_FRAMES", "40");
     std::vector<std::string> asked;
     Game g = finder(run, asked);
-    g.original_catalogs = {"file://" + fs::path(cat).generic_string()}, g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
+    g.original_catalogs = {file_url(cat)}, g.original_key = "demo", g.catalog_keys = {test_keys::public_key(1)};
     if (c < 2) g.source_files = lists;
     SetupOptions o = options(run, (home / "user").string());
     o.temp_dir = (home / "tmp").string();
@@ -1025,8 +1025,8 @@ TEST(setup_screen_needs_other_games_files) {
   const std::string served = tmp("needs-served"), a = "files of A", b = "files of B";
   put(fs::path(served) / "a.zip", a), put(fs::path(served) / "b.zip", b);
   const auto entry = [&](const char* key, const char* file, const std::string& bytes, bool bad) {
-    return "{\"key\": \"" + std::string(key) + "\", \"name\": \"" + key + "\", \"original\": [{\"url\": \"file://" +
-           (fs::path(served) / file).generic_string() + "\", \"sha256\": \"" + (bad ? std::string(64, 'a') : h(bytes)) +
+    return "{\"key\": \"" + std::string(key) + "\", \"name\": \"" + key + "\", \"original\": [{\"url\": \"" +
+           file_url(fs::path(served) / file) + "\", \"sha256\": \"" + (bad ? std::string(64, 'a') : h(bytes)) +
            "\", \"size\": " + std::to_string(bytes.size()) + ", \"name\": \"" + file + "\", \"note\": \"the Internet Archive\"}]}";
   };
   const std::string own = a_copy("needs-own");
@@ -1072,7 +1072,7 @@ TEST(setup_screen_needs_other_games_files) {
     if (std::string(c.name) == "folder") env.set("REKIT_SETUP_PICKER", "path:" + mine_b.string());
     if (std::string(c.name) == "file") env.set("REKIT_SETUP_PICKER", "path:" + (fs::path(served) / "b.zip").string());
     Game g = demo(run);
-    g.original_catalogs = {"file://" + fs::path(cat).generic_string()}, g.catalog_keys = {test_keys::public_key(1)};
+    g.original_catalogs = {file_url(cat)}, g.catalog_keys = {test_keys::public_key(1)};
     g.needed_by = "Demo Remake";
     int installs = 0;
     for (int i = 0; i < 2; ++i) {

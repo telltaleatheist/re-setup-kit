@@ -172,11 +172,22 @@ TEST(shared_original_a_changed_file_downloads) {
   EXPECT(!r.ok && r.why.find("DATA/MAP.DAT is missing") != std::string::npos && !fs::exists(f.out));
 }
 
+// Uninstalled part way. Windows removes no file a program holds open (the copy's own: remove_all stops there, and
+// its throwing form ended the whole run, 2026-11-28), so there everything else goes, as an uninstaller leaves it.
+static void vanish(const fs::path& p) {
+  std::error_code ec;
+  fs::remove_all(p, ec);
+  if (!ec) return;
+  std::vector<fs::path> all;
+  for (fs::recursive_directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) all.push_back(it->path());
+  for (auto i = all.rbegin(); i != all.rend(); ++i) fs::remove(*i, ec);
+}
+
 TEST(shared_original_the_source_vanishing_downloads) {
   Family f("shared_vanish");
   bool gone = false;
   const rekit::SharedCopy r = f.copy([&](double, const std::string&) {
-    if (!gone) gone = true, fs::remove_all(f.sibling.parent_path());  // uninstalled part way
+    if (!gone) gone = true, vanish(f.sibling.parent_path());  // uninstalled part way
     return true;
   });
   EXPECT(gone && !r.ok && !r.cancelled && !r.why.empty() && !fs::exists(f.out) && !fs::exists(f.out.string() + ".part"));
