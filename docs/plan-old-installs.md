@@ -1,0 +1,127 @@
+# Old installs with no uninstaller (plan, 2026-11-29)
+
+The ask: "remove the old install if it doesnt have an uninstaller anymore." When a game is installed into a new
+folder, an earlier copy of it that nothing will ever uninstall is removed, but only the files our Setup put there.
+A player's own files stay where they are, and the player is told which. This covers all six games: MW3, Pirate's
+Moon and the MW1 Remake (bt dev 1), and the MW1 Rebuild, Inception and Revenge (bt dev 3).
+
+## 1. The cases
+
+Here, an orphan is a folder of ours that no registered uninstaller points to any more. It happens like this:
+
+- **A move to a new default.** An install before the family folder went to `{autopf}\MechWarrior 3 Rebuild`; the
+  newer one goes to `{autopf}\BattleTech\MechWarrior 3`. Same AppId, `UsePreviousAppDir=no`. The new install rewrites
+  `Uninstall\{AppId}_is1` to the new folder, and the old folder keeps an `unins000.exe` that looks like it works but
+  that nothing points to.
+- **A scope change.** The game was installed for one user, then for all users, or the other way round.
+  `RefuseOtherScope` stops this while the other copy's folder is there, but not after its registry entry is gone.
+- **A lost registry entry.** A restored disk, a cleaned registry, or an uninstall that failed halfway.
+- **Not in scope:** a zip copy the player unpacked themselves. Nothing records where it went, and the player chose
+  that folder, so it's left alone even though it carries `rebuild-files.sha256`. Mac apps and AppImages are out of
+  scope too: Macs are already handled by `move_mac_app_into`, and an AppImage is one file the player put somewhere.
+
+## 2. What exists today
+
+| Game | Where | What it does |
+|---|---|---|
+| MW3, PM | `tools/windows/installer.iss` `RemoveOwnOld`, `TidyOldDefault` | The registered copy in an old default, once the new install is elsewhere: deletes the files the old `rebuild-files.sha256` names, plus `unins000.*`, then folders left empty. **By name, no sums.** `TidyOldDefault` only removes empty folders and the mark. |
+| mw1r, chi, chr | `.iss` `RemoveOldCopy` | The same for `PreviousAppDir()`, by name, no sums; mw1r 1.0.0-1.0.2 by a fixed list of 12 names when `unins000.exe` is there. |
+| MW1 Remake | — | Nothing yet (a single default, `{autopf}\MechWarrior 1 Remake`). |
+
+So the registered-and-moved case is handled today, but without the sum check. The orphan case isn't handled at all.
+
+## 3. The rule (one rule for the Setup and the program)
+
+A folder `D` is a **candidate** when all of these hold:
+
+1. it is not this install's folder (`{app}`, or the running program's own folder);
+2. it is not the `InstallLocation` of any of the game's AppIds in `HKCU` or `HKLM` (MW3 has two: shared and alone),
+   so a registered copy is its own uninstaller's business;
+3. it holds proof that our Setup put it there: our folder mark (`rebuild-game-folder.txt` / the
+   `MarkFolder` mark) or Inno's `unins000.dat`. The record alone is not enough, because zips carry it too;
+4. it is a real folder, not a link or junction (never followed).
+
+From a candidate, only these are deleted:
+
+- each file its `rebuild-files.sha256` names (the path made safe, as `SafeRel` does today: relative, nothing outside
+  the folder) **whose SHA-256 still matches the record**. A changed file stays, since the player may have edited it.
+  A link named there is never followed or removed;
+- then `rebuild-files.sha256` itself, `unins000.exe/.dat/.msg`, and the mark, once nothing of ours that matches is left;
+- then the folders this left empty, bottom up, and `D` itself only if it ends up empty.
+
+Everything else stays: saves, cfg, mods, changed files, unknown files. The player is told what stayed.
+
+- **Releases that wrote no record** (mw1r 1.0.0-1.0.2): a per-game list of known names, used only when
+  `unins000.exe` is there, with no sums because none exist. The log says so ("by name: no record of sums").
+- **Words**, the same in every game, in its log and once on screen (the corner notice at the program's start, the
+  Setup's finish page or log in a silent run):
+  - "The earlier <Title> folder <D> was removed." or
+  - "The earlier <Title> folder <D> was cleared; these files in it are yours and stayed: <up to 5 names>, and
+    N more."
+  - "The earlier <Title> folder <D> can't be cleared without an administrator; it will be tried again at the next
+    start." (a standard user over an all-users folder)
+
+## 4. Where candidates come from
+
+- The game's list of **earlier default folders**, in both scopes (`OldDefault` in each `.iss`; e.g. MW3's
+  `{autopf}\MechWarrior 3 Rebuild`, PM's `Pirate's Moon Rebuild`), plus today's default if this install isn't there.
+- **`rebuild-program.txt`** (`rekit/program_record.h`): where the program last ran from.
+- The **family root record**'s game folders for this game.
+
+## 5. Who clears, and when
+
+- **The Setup**, elevated, after the install (`ssPostInstall`): a short Pascal pass in each `.iss` with the same rule:
+  `GetSHA256OfFile` per line of the old folder's record. It handles the registered-and-moved case (today's
+  `RemoveOwnOld` / `RemoveOldCopy`, switched to the sums) and the orphans in the earlier default folders. It does
+  not start the program it is replacing (the lead's choice: a matched `.iss` copy, not a verb).
+- **The program**, at its start: the kit helper does the same for orphans the Setup didn't see. Examples: an
+  install made before this rule (the next start after an update), or a folder only `rebuild-program.txt` knows.
+  A folder it can't write (an all-users folder for a standard user) is said once and retried at each start (MW3's
+  `note_left`/`retry_left` shape). Nothing is retried after the folder is gone.
+- On Mac and Linux the helper runs but finds nothing in practice (no Setup marks or uninstallers). Its core is
+  portable and tested on the Mac.
+
+## 6. The kit helper (bt dev 3)
+
+`rekit/old_install.h`:
+
+```cpp
+struct OldInstall { std::string dir; bool removed = false; std::vector<std::string> kept; std::string error; };
+// The candidates (section 4) cleared by the rule (section 3): what was removed, what stayed and why.
+std::vector<OldInstall> clear_old_installs(const OldInstallGame& game, const std::string& own_dir);
+std::string old_install_words(const OldInstall& r, const std::string& title);  // section 3's words
+```
+
+`OldInstallGame` holds the earlier default folders, the AppIds and the record-less name list. A small Windows-only
+part reads the uninstall keys (both views, both roots). The `.iss` pass follows the helper line for line.
+
+## 7. Tests: one table for both sides
+
+Each fixture is a folder built from a list, and each one runs through both the helper (kit tests on the Mac, then
+on Windows through bt dev 2) and the `.iss` pass (Setup twins with stand-in AppIds on the PC, including the
+restricted-token normal-user run), with the same expected results:
+
+| Fixture | Expected |
+|---|---|
+| record + mark, every sum matches | folder gone |
+| one file changed | it stays, said; the rest gone |
+| a save, a cfg, a mods folder added | they stay, said |
+| record, no mark, no `unins000.dat` (a zip copy) | untouched |
+| it is a registered `InstallLocation` | untouched |
+| it is this install's folder | untouched |
+| a link in it, or `D` itself a link/junction | link not followed; `D` untouched |
+| a record line leaving the folder (`..\x`, `C:\x`) | line skipped, said |
+| read-only (all-users, standard user) | said, retried next start |
+| record-less mw1r 1.0.x with `unins000.exe` | known names gone, said "by name" |
+
+Breaks: sums ignored (a changed file goes); the Setup proof ignored (a zip copy cleared); the registry check
+ignored (a registered copy cleared); links followed.
+
+## 8. Order
+
+1. bt dev 3: the helper and its tests (kit), with the Windows run.
+2. bt dev 1: MW3, PM and the Remake: each start calls the helper (with words and a retry); MW3's and PM's
+   `RemoveOwnOld` switched to the sums and the Setup proof; `TidyOldDefault` kept; the Remake's `.iss` gets the
+   pass (its earlier default list starts empty: one default so far, but the orphan case still applies).
+   bt dev 3: the same for mw1r, chi and chr.
+3. The Setup twins (bt dev 2) run the table on the PC for all six.
