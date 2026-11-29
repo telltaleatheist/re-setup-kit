@@ -42,7 +42,10 @@ inline std::string read(const fs::path& p) {
   std::ifstream f(p, std::ios::binary);
   return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
-inline std::string url(const fs::path& p) { return "file://" + p.generic_string(); }
+inline std::string url(const fs::path& p) {  // file:///C:/... on Windows (the kit takes file:/// only)
+  const std::string g = p.generic_string();
+  return (g.rfind('/', 0) == 0 ? "file://" : "file:///") + g;
+}
 inline std::string sha(const std::string& s) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
 
 // A world on disk: a catalog signed by key 1 with two homes keyed as the live catalog keys them ("om" the mirror first,

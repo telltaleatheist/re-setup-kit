@@ -438,6 +438,8 @@ TEST(update_setup_script_records_a_setup_that_did_not_finish) {
     const fs::path setup = dir / "Demo-Setup.exe", script = dir / "rekit-update.cmd", note = dir / rekit::kUpdateFailedName;
     fs::remove(note);
     fs::copy_file(self, setup, fs::copy_options::overwrite_existing);
+    for (const auto& e : fs::directory_iterator(fs::path(self).parent_path()))  // its DLLs beside it (SDL3.dll)
+      if (e.path().extension() == ".dll") fs::copy_file(e.path(), dir / e.path().filename(), fs::copy_options::skip_existing);
     const std::u8string su = setup.u8string();
     // pid 3: never a process's (Windows' ids are multiples of 4), so the script does not wait.
     std::ofstream(script, std::ios::binary) << rekit::windows_setup_script(std::string(su.begin(), su.end()), all, 3, "");
