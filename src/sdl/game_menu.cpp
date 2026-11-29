@@ -37,8 +37,13 @@ namespace {
 // The menu is laid out on a 1280x720 frame (the mockup's), scaled to fit the window and centred; the scrim covers it
 // all. The hint is in the window's own logical pixels.
 constexpr float kW = 1280, kH = 720;
-// The hint's starts, time and fades, and the other tunables: setup-kit-settings.json (rekit/settings.h).
-int hint_starts() { return rekit::kit_settings().hint_starts; }
+// The hint's time and fades, and the other tunables: setup-kit-settings.json (rekit/settings.h). hint_starts is the
+// hint's switch (2026-11-29): 0 never, any other value every start.
+bool hint_wanted() { return rekit::kit_settings().hint_starts != 0; }
+// Set by the launcher beside RE_LAUNCHER when it knows a newer release of the game it starts: that release's tag
+// (chr-v1.2.0). The notice comes from it, with no request of the game's own.
+constexpr const char* kLauncherUpdateEnv = "RE_UPDATE_AVAILABLE";
+constexpr const char* kLauncherUpdateWords = "Update it from the launcher: it keeps this copy up to date.";
 uint64_t ms(double seconds) { return static_cast<uint64_t>(std::llround(seconds * 1000)); }
 uint64_t hint_ms() { return ms(rekit::kit_settings().hint_seconds); }
 uint64_t hint_in_ms() { return std::max<uint64_t>(1, ms(rekit::kit_settings().hint_fade_in_seconds)); }
@@ -291,6 +296,8 @@ struct GameMenu::Impl {
   // The start-up check's find, in the hint's corner (2026-11-28, in place of the prompt over the game): its keys open
   // the prompt for the rest of this start.
   bool notice = false, prompt_waits = false;
+  // The find is the launcher's (RE_UPDATE_AVAILABLE): its prompt and UPDATES page send the player to the launcher.
+  bool from_launcher = false;
   std::string blocked;  // update_blocked's words, found once per check
   std::string unfinished;  // the version an earlier UPDATE NOW did not reach: said once, in the prompt
   enum Work { kIdle, kChecking, kUpdating } work = kIdle;
@@ -385,17 +392,36 @@ struct GameMenu::Impl {
     if (h.deliver) h.deliver(e);
   }
 
-  // --- The hint: a count of starts in the user folder.
-  void count_start() {
-    if (kit_test() || env_set("RE_LAUNCHER") || h.user_folder.empty()) return;
-    const fs::path f = fs::path(h.user_folder) / "setup-hint.txt";
-    int n = 0;
-    if (std::ifstream in(f); in) in >> n;
-    if (n >= hint_starts()) return;
-    std::error_code ec;
-    fs::create_directories(f.parent_path(), ec);
-    std::ofstream(f) << (n + 1) << "\n";
-    hint_on = true;
+  // --- The hint: at every start, from the launcher or not (2026-11-29; it showed on the first three starts only, and
+  // never under the launcher, so a player hardly saw it). Nothing is counted: the earlier count's file goes, once.
+  void show_hint_at_start() {
+    if (kit_test()) return;
+    if (!h.user_folder.empty()) {
+      std::error_code ec;
+      if (fs::remove(fs::path(h.user_folder) / "setup-hint.txt", ec)) log("menu: the old start count (setup-hint.txt) removed");
+    }
+    if (hint_wanted()) hint_on = true;
+  }
+  // The launcher's find (RE_UPDATE_AVAILABLE), only under the launcher: this game's own tag prefix and X.Y.Z, newer than
+  // this copy. Taken, it is the notice in the corner; anything else is logged and dropped.
+  void take_launcher_update() {
+    const char* v = SDL_getenv(kLauncherUpdateEnv);
+    if (!v || !*v || !launched_by_launcher()) return;
+    const std::string tag = v;
+    const UpdateRecipe& r = h.update.recipe;
+    const std::string number = tag.size() > r.tag_prefix.size() ? tag.substr(r.tag_prefix.size()) : std::string();
+    std::string why;
+    if (r.tag_prefix.empty() || r.tag.empty()) why = "this copy has no release tag";
+    else if (tag.compare(0, r.tag_prefix.size(), r.tag_prefix) != 0) why = "not this game's tag (" + r.tag_prefix + "X.Y.Z)";
+    else if (std::count(number.begin(), number.end(), '.') != 2 || compare_versions(number, "0") == -2) why = "not " + r.tag_prefix + "X.Y.Z";
+    else if (compare_versions(number, version_number(r.tag)) <= 0) why = "not newer than this copy (" + version_number(r.tag) + ")";
+    if (!why.empty()) return log("menu: " + std::string(kLauncherUpdateEnv) + "=" + tag.substr(0, 40) + " ignored: " + why);
+    UpdateCheck c;
+    c.kind = UpdateCheck::kNewer, c.tag = tag;
+    c.words = game_name() + " " + number + " is available. " + kLauncherUpdateWords;
+    upd = std::move(c), upd_checked = true, from_launcher = true, blocked = kLauncherUpdateWords, dirty = true;
+    log("menu: the launcher says " + tag + " is out");
+    show_notice();
   }
 
   // --- Open and close.
@@ -721,7 +747,7 @@ struct GameMenu::Impl {
   int badge_count() const { return upd.kind == UpdateCheck::kNewer ? std::max<int>(1, static_cast<int>(upd.notes.size())) : 0; }
   bool installable() const { return upd.kind == UpdateCheck::kNewer && !upd.sources.empty() && blocked.empty(); }
   void take_check(UpdateCheck c, std::string counts) {
-    upd = std::move(c), upd_counts = std::move(counts), upd_checked = true, dirty = true;
+    upd = std::move(c), upd_counts = std::move(counts), upd_checked = true, from_launcher = false, dirty = true;
     blocked = upd.kind == UpdateCheck::kNewer ? update_blocked(h.update, h.install) : std::string();
   }
   void show_notice() {
@@ -733,7 +759,8 @@ struct GameMenu::Impl {
   void show_prompt() {
     prompt_waits = false;
     show(kUpdates);
-    prompt = true, hot = unfinished.empty() || upd.kind == UpdateCheck::kNewer ? kPromptGo : kPromptLater, dirty = true;
+    prompt = true, dirty = true;
+    hot = from_launcher ? kPromptLater : unfinished.empty() || upd.kind == UpdateCheck::kNewer ? kPromptGo : kPromptLater;
     if (!unfinished.empty()) log("menu: the update did not finish: " + unfinished + " (this is " + have() + ")");
     else log("menu: the update prompt: " + game_name() + " " + version_number(upd.tag));
   }
@@ -846,6 +873,7 @@ struct GameMenu::Impl {
         if (!open_url(upd.page)) say("Could not open " + upd.page + ".", true);
         return;
       case kPromptGo:  // the page, asking to close the game
+        if (from_launcher) return;  // never offered: the launcher updates this copy
         log("menu: the update prompt: UPDATE NOW");
         prompt = false, confirm_update = true, hot = installable() ? kUpdGo : kUpdPage, dirty = true;
         unfinished.clear();
@@ -1205,8 +1233,10 @@ struct GameMenu::Impl {
     }
     // From the bottom up: UPDATE NOW's row, the backup line, the checkbox row; the notes fill what is above.
     const float row = bottom - 50, line = row - 14 - 44, box = line - 12 - 60;
-    words(bold, "WHAT'S NEW", 15, t.accent, x, top + 9);
-    fill({x, top + 22, w, 1}, t.rule);
+    if (!upd.notes.empty()) {  // none from the launcher's find: no heading over nothing
+      words(bold, "WHAT'S NEW", 15, t.accent, x, top + 9);
+      fill({x, top + 22, w, 1}, t.rule);
+    }
     float y = top + 32;
     const float skip = static_cast<float>(body.line_skip(17));
     bool cut = false;
@@ -1282,6 +1312,11 @@ struct GameMenu::Impl {
         return y + 48 + 24 - by;
       }
       y += para(bold, game_name() + " " + version_number(upd.tag) + " is available.", 28, t.text, ix, y, iw) + 10;
+      if (from_launcher) {  // the launcher's find: it updates this copy, so LATER alone
+        y += para(body, "You have " + have() + ". " + kLauncherUpdateWords, 17, t.text, ix, y, iw) + 18;
+        page_button(kPromptLater, "LATER", ix, y, true);
+        return y + 48 + 24 - by;
+      }
       y += para(body, said, 17, t.text, ix, y, iw) + 18;
       float r = page_button(kPromptGo, "UPDATE NOW", ix, y, true);
       r = page_button(kPromptLater, "NOT NOW", r + 12, y + 2);
@@ -1531,12 +1566,13 @@ GameMenu::GameMenu(MenuHooks hooks, const Theme& theme) : impl_(std::make_unique
   if (!b.empty()) m.bold.open_memory(b.data(), b.size());
   if (!f.empty()) m.body.open_memory(f.data(), f.size());
   m.load_sounds();
-  m.count_start();
+  m.show_hint_at_start();
   m.test_keys = read_test_keys([&m](const std::string& l) { m.log(l); });
   if (m.h.update.usable() && !m.h.user_folder.empty()) {
     m.prefs = read_update_prefs(m.h.user_folder);
     m.update_check = std::make_unique<StartUpdateCheck>(m.h.update, m.h.user_folder);
   }
+  m.take_launcher_update();
   if (!m.theme_dropped.empty()) m.log("menu: theme: the kit's look in every game; this game's " + m.theme_dropped + " not used");
   m.log(std::string("menu: ready (") + (m.keys_on ? keys_words() : std::string("keys off: RE_KIT_TEST")) +
         (m.hint_on ? ", the hint shows" : "") + ")");

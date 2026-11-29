@@ -295,15 +295,19 @@ TEST(game_menu_keys_off_under_test_mode) {
   EXPECT(m.is_open());
 }
 
-// The hint: on the first three starts, for 10 seconds of each; never when the launcher started the game.
-TEST(game_menu_hint_on_the_first_starts) {
+// The hint: at every start, for 10 seconds, the launcher's starts too (2026-11-29: it showed on the first three starts
+// only, and never from the launcher). Nothing is counted: the earlier count's setup-hint.txt goes, once.
+TEST(game_menu_hint_at_every_start) {
   Env env;
-  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr);
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", nullptr);
   std::error_code ec;
   fs::remove_all(tmp("user"), ec);
+  fs::create_directories(tmp("user"), ec);
+  std::ofstream(tmp("user") + "/setup-hint.txt") << "3\n";  // an earlier kit's count, at its end
   Host host;
-  for (int start = 1; start <= 4; ++start) {
-    host.now = 1000;
+  for (int start = 1; start <= 12; ++start) {
+    if (start == 7) env.set("RE_LAUNCHER", "2.3.1");  // the launcher's starts show it too
+    host.now = 1000, host.log.clear();
     GameMenu m(host.hooks(), {});
     if (start == 1) host.shot(m, "hint");
     host.draws = 0;
@@ -311,17 +315,36 @@ TEST(game_menu_hint_on_the_first_starts) {
     host.now = 10999, host.frame(m);
     const int shown = host.draws;
     host.now = 11000, host.frame(m);
-    EXPECT(shown == (start <= 3 ? 2 : 0) && host.draws == shown);
+    EXPECT(shown == 2 && host.draws == shown && host.logged("the hint shows"));
+    EXPECT(host.logged("setup-hint.txt") == (start == 1));
+    EXPECT(!fs::exists(tmp("user") + "/setup-hint.txt"));
   }
-  int n = 0;
-  std::ifstream(tmp("user") + "/setup-hint.txt") >> n;
-  EXPECT(n == 3);
   fs::remove_all(tmp("user"), ec);
-  env.set("RE_LAUNCHER", "2.2.0");
-  host.draws = 0, host.now = 0;
-  GameMenu m(host.hooks(), {});
-  host.frame(m);
-  EXPECT(host.draws == 0 && !fs::exists(tmp("user") + "/setup-hint.txt"));
+}
+
+// hint_starts 0 in the settings: no hint at any start (any other value: every start).
+TEST(game_menu_hint_starts_zero_is_never) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", nullptr);
+  std::error_code ec;
+  fs::remove_all(tmp("user"), ec);
+  const fs::path prog = fs::path(tmp("prog-hint-off"));
+  fs::create_directories(prog, ec);
+  Host host;
+  for (const char* value : {"0", "1", "20"}) {
+    std::ofstream(prog / "setup-kit-settings.json") << "{\"hint_starts\": " << value << "}";
+    rekit::reset_kit_settings();
+    for (int start = 0; start < 3; ++start) {
+      host.now = 1000, host.draws = 0;
+      MenuHooks h = host.hooks();
+      h.program_dir = prog.string();
+      GameMenu m(std::move(h), {});
+      host.frame(m);
+      EXPECT(host.draws == (std::string(value) == "0" ? 0 : 1));
+    }
+  }
+  rekit::reset_kit_settings();
+  fs::remove_all(tmp("user"), ec), fs::remove_all(prog, ec);
 }
 
 // The game's own entry: shown after the kit's sections; picking it closes the menu, resumes the game, then calls it.

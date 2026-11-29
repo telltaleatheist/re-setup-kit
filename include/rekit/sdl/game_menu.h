@@ -13,8 +13,11 @@
 //
 // F1 of the keys never reaches the game, down or up. Their Shift and Alt (Cmd) reach it at once, as every key does (a
 // game may bind them alone), and go up for it as the menu opens: everything the game holds down then (keys, mouse and
-// pad buttons) gets its up, and the real ups that follow are the kit's. What goes down in the menu stays the kit's. RE_KIT_TEST=1 turns the keys and the hint off (the screenshot goldens and recorded runs stay as they are);
-// RE_LAUNCHER (set by the launcher) turns the hint off. A game's own button opens it with show().
+// pad buttons) gets its up, and the real ups that follow are the kit's. What goes down in the menu stays the kit's. RE_KIT_TEST=1 turns the keys and the hint off (the screenshot goldens and recorded runs stay as they are).
+// The hint shows at every start, from the launcher or not (setup-kit-settings.json's hint_starts 0 turns it off). Under
+// the launcher (RE_LAUNCHER) the game checks for no update itself: RE_UPDATE_AVAILABLE=<tag>, the launcher's find of a
+// newer release (this game's tag prefix and X.Y.Z), shows the corner's UPDATE AVAILABLE notice, whose prompt sends the
+// player to the launcher. A game's own button opens the menu with show().
 #include <SDL3/SDL.h>
 
 #include <cstdint>

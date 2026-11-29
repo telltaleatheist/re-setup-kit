@@ -66,7 +66,8 @@ std::string setup_move_dir(const UpdateSource& src, const std::string& program_d
 // where it is. Nothing on other systems.
 bool move_loose_mac_app_at_start(const std::string& key, const std::string& name, const std::function<void(const std::string&)>& log);
 
-// RE_LAUNCHER is set: the launcher started this program (it checks for updates itself; no start-up prompt).
+// RE_LAUNCHER is set: the launcher started this program (it checks for updates itself and passes a newer release's tag
+// in RE_UPDATE_AVAILABLE: game_menu.h; no start-up check of the game's own).
 bool launched_by_launcher();
 
 // <temp>/rekit-update-<key>, made and marked as the kit's; "" with `error` when that name holds someone else's folder.

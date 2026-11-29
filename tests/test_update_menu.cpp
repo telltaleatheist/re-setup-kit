@@ -311,6 +311,70 @@ TEST(update_menu_unfinished_notice) {
   }
 }
 
+// The launcher's find (2026-11-29): RE_UPDATE_AVAILABLE=v1.4.0 beside RE_LAUNCHER shows UPDATE AVAILABLE in the corner
+// with no check of the game's own; the keys open the prompt, which sends the player to the launcher with LATER alone.
+TEST(update_menu_launcher_notice) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.3.1"), env.set("RE_UPDATE_AVAILABLE", "v1.4.0");
+  World w("menu-launcher", "Demo-{tag}.AppImage", "the new program", 1, 1, kNotes);
+  const fs::path user = w.root / "user";
+  Host host;
+  {
+    GameMenu m(host.hooks(w, user), {});
+    EXPECT(host.logged("the launcher says v1.4.0 is out") && host.logged("the update notice: Demo Game 1.4.0"));
+    const uint64_t t0 = SDL_GetTicks();
+    host.until(m, [&] { return SDL_GetTicks() - t0 > 700; });
+    host.shot(m, "launcher-notice");
+    EXPECT(!m.is_open() && !host.logged("start-up check"));
+    menu_keys(m);
+    EXPECT(m.is_open() && host.logged("the update prompt: Demo Game 1.4.0"));
+    host.shot(m, "launcher-prompt");
+    tap(m, SDLK_UP, SDL_SCANCODE_UP), tap(m, SDLK_DOWN, SDL_SCANCODE_DOWN), tap(m, SDLK_UP, SDL_SCANCODE_UP);
+    enter(m);  // LATER, the only button: no move reaches another
+    EXPECT(!m.is_open() && !host.logged("UPDATE NOW") && !host.has("quit"));
+    // UPDATES says the launcher's words; nothing there downloads.
+    m.show();
+    tap(m, SDLK_DOWN, SDL_SCANCODE_DOWN), tap(m, SDLK_RIGHT, SDL_SCANCODE_RIGHT);
+    host.shot(m, "launcher-page");
+    for (int i = 0; i < 4; ++i) tap(m, SDLK_DOWN, SDL_SCANCODE_DOWN), enter(m);
+    EXPECT(!host.logged("UPDATE NOW") && !host.has("quit"));
+  }
+  EXPECT(!host.logged("ignored"));
+}
+
+// The launcher's value is taken only as this game's newer release, and only under the launcher: the same version, an
+// older one, another game's tag, a number that isn't X.Y.Z or anything else is logged and shows nothing; without
+// RE_LAUNCHER the variable is not read and the game's own check runs.
+TEST(update_menu_launcher_notice_only_for_a_newer_own_tag) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.3.1");
+  World w("menu-launcher-not", "Demo-{tag}.AppImage", "the new program", 1, 1, kNotes);
+  const fs::path user = w.root / "user";
+  Host host;
+  // "x1.4.0": another game's prefix of the same length, which only the prefix check refuses.
+  for (const char* v : {"v1.2.0", "v1.1.9", "chr-v1.4.0", "x1.4.0", "v1.4", "v1.4.0.1", "v1.4.0-test", "v1.x.0", "1.4.0"}) {
+    env.set("RE_UPDATE_AVAILABLE", v);
+    host.log.clear();
+    GameMenu m(host.hooks(w, user), {});
+    for (int i = 0; i < 20; ++i) host.frame(m);
+    if (!host.logged("ignored")) std::printf("  not ignored: %s\n", v);
+    EXPECT(host.logged(std::string("RE_UPDATE_AVAILABLE=") + v + " ignored") && !host.logged("the update notice") && !m.is_open());
+  }
+  env.set("RE_UPDATE_AVAILABLE", "");
+  host.log.clear();
+  {
+    GameMenu m(host.hooks(w, user), {});
+    for (int i = 0; i < 20; ++i) host.frame(m);
+    EXPECT(!host.logged("ignored") && !host.logged("the update notice"));
+  }
+  // On its own: the variable isn't read, the start-up check finds 1.4.0 itself.
+  env.set("RE_LAUNCHER", nullptr), env.set("RE_UPDATE_AVAILABLE", "v1.4.0");
+  host.log.clear();
+  GameMenu m(host.hooks(w, user), {});
+  EXPECT(host.until(m, [&] { return host.logged("the update notice: Demo Game 1.4.0"); }));
+  EXPECT(!host.logged("the launcher says") && host.logged("start-up check"));
+}
+
 // CHECK NOW when up to date; a copy that can't update itself (a development build) offers the release page instead.
 TEST(update_menu_check_now_and_blocked) {
   Env env;

@@ -2,7 +2,7 @@
   "version": 1,
   "_read_me": "The setup kit's settings for this game, each at its default. A game ships this file beside its program and may change any value (its own report_url and catalogs above all). Layers, each over the one before: this file; the values the game's signed catalog gives (setup_kit, for every game and for this one, and the game's report page), fetched at most every live_every_hours; then a copy of this file in the game's data folder, for a player's own changes. Out of range: the nearest end is used; anything else wrong: the value before it. The game's log says which. Signing keys and checks are never set here.",
   "hint_starts": 3,
-  "_hint_starts": "0 to 20, starts: the first starts that show the SETUP hint in the corner (0: never)",
+  "_hint_starts": "0 to 20: 0 never shows the SETUP hint in the corner, any other value shows it at every start",
   "hint_seconds": 10,
   "_hint_seconds": "3 to 60, seconds: how long the hint stays",
   "hint_fade_in_seconds": 0.4,

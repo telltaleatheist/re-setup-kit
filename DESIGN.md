@@ -569,9 +569,11 @@ it in two places in its loop:
   says why). Revenge's UPGRADES opens only at certain points; MechWarrior
   3's is not reachable in a debug mission run.
 - **The hint** is "SETUP Shift + Alt + F1", bottom left, for the first 10
-  seconds of each of the first three starts. The count is kept in
-  `setup-hint.txt` in the user folder. There is no hint when `RE_LAUNCHER`
-  is set. `RE_KIT_TEST=1` turns off both the hint and the keys, though a
+  seconds of every start, from the launcher or not (2026-11-29: it showed
+  on the first three starts only, and never from the launcher). Nothing is
+  counted; an earlier kit's `setup-hint.txt` is removed once.
+  `hint_starts` in the settings is its switch: 0 never, any other value
+  every start. `RE_KIT_TEST=1` turns off both the hint and the keys, though a
   game's own button (`show()`) still opens the menu. The hint fades in over
   0.4 s and out over the last 0.8 s, by the clock (the game's frame rate
   does not change it); its `serial` changes only while it fades. It has no ×
@@ -610,9 +612,19 @@ for a folder install the path that marks the folder as the game's.
   most once a day. It does not run when the launcher started the game
   (`RE_LAUNCHER`), when the player unticked the checkbox, or in a test
   run. Offline it says nothing and does not delay the start. With a newer
-  release it shows the prompt: UPDATE NOW (to the page, asking to close),
-  NOT NOW, and DON'T ASK AGAIN (which unticks the checkbox). The choices
-  live in `rekit-updates.txt` in the user folder.
+  release it shows the corner's UPDATE AVAILABLE notice, whose keys open
+  the prompt: UPDATE NOW (to the page, asking to close), NOT NOW, and
+  DON'T ASK AGAIN (which unticks the checkbox). The choices live in
+  `rekit-updates.txt` in the user folder.
+- **The launcher's find** (2026-11-29). The launcher checks for every
+  game itself. When it starts a game it knows a newer release of, it sets
+  `RE_UPDATE_AVAILABLE=<that release's tag>` (`chr-v1.2.0`) beside
+  `RE_LAUNCHER`. The kit takes it only under `RE_LAUNCHER`, and only as
+  this game's own tag prefix and X.Y.Z, newer than this copy; anything else
+  is logged and ignored. Taken, it shows the same corner notice with no
+  request of the game's own. Its prompt and the UPDATES page say to update
+  the game from the launcher, with LATER alone: nothing downloads. CHECK
+  NOW on the page still asks for itself, as any check the player starts.
 - **UPDATE NOW**, once the player agrees to close the game: download (a
   dropped connection resumes), check the signed sums, back up into
   `Backups/<date> update` (the newest five kept, `back_up`), leave the

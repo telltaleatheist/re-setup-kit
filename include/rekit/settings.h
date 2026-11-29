@@ -11,7 +11,7 @@
 namespace rekit {
 
 struct KitSettings {
-  int hint_starts = 3;                  // 0 to 20: the first starts that show the setup hint (0: never)
+  int hint_starts = 3;                  // 0 to 20: 0 never shows the setup hint, any other value every start
   double hint_seconds = 10;             // 3 to 60
   double hint_fade_in_seconds = 0.4;    // 0 to 2
   double hint_fade_out_seconds = 0.8;   // 0 to 3
