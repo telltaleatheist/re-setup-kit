@@ -317,14 +317,22 @@ TEST(setup_served_shared_copy) {
   struct ProcessEnv {
     std::vector<std::pair<std::string, std::string>> was;
     std::vector<std::string> unset;
+    static void put(const char* name, const char* value) {  // nullptr unsets; Windows has no setenv
+#if defined(_WIN32)
+      _putenv_s(name, value ? value : "");
+#else
+      if (value) setenv(name, value, 1);
+      else unsetenv(name);
+#endif
+    }
     void set(const char* name, const std::string& value) {
       if (const char* v = std::getenv(name)) was.push_back({name, v});
       else unset.push_back(name);
-      setenv(name, value.c_str(), 1);
+      put(name, value.c_str());
     }
     ~ProcessEnv() {
-      for (const auto& [n, v] : was) setenv(n.c_str(), v.c_str(), 1);
-      for (const std::string& n : unset) unsetenv(n.c_str());
+      for (const auto& [n, v] : was) put(n.c_str(), v.c_str());
+      for (const std::string& n : unset) put(n.c_str(), nullptr);
     }
   } penv;
   const fs::path home = tmp("shared-home");
