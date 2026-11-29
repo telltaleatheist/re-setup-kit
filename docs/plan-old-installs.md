@@ -119,6 +119,10 @@ Windows reader. Details the `.iss` pass matches:
 
 - The record is read **line by line**: a line that isn't `<64 hex>  <path>` is skipped and said, never the whole
   record refused; each path goes through `SafeRel` (`\` read as `/`; absolute, a drive or any `..` skipped).
+- **The player's folders** (2026-11-29, the lead's guard): a record line, or a known name, whose first part is
+  `install/` (always) or a folder the game names as the player's (`OldInstallGame::players`: `mods`, `saves`, ...),
+  compared without case, is skipped and said ("in install/, the player's"), its file never removed even when the
+  sum matches. "install/ is never deleted" no longer rests on records not naming it.
 - **Links and junctions** (any reparse point) are never followed: the folder itself, and every part on the way to
   a record's file (that line is skipped, "a link, not followed"). A link stays and is listed.
 - A file is removed only when it is a regular file whose SHA-256 is the line's (by name for a record-less release).

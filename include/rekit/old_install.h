@@ -23,6 +23,9 @@ struct OldInstallGame {
   std::string user_folder;               // its rebuild-program.txt's program folder is a candidate too ("": none)
   std::vector<std::string> app_ids;      // its Inno AppIds ("{GUID}"); their InstallLocation is never touched
   std::vector<std::string> known_names;  // a release that wrote no record: its files by name, only beside unins000.exe
+  // The player's folders in a game's folder ("mods", "saves"): a record line, or a known name, in one of them, or in
+  // install/ (always the player's: the imported originals), is never followed but skipped and said.
+  std::vector<std::string> players;
   // The registered InstallLocations; checks stand in for the registry (default: registered_install_locations(app_ids)).
   std::function<std::vector<std::filesystem::path>()> registered;
 };

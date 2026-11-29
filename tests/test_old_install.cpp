@@ -123,6 +123,35 @@ TEST(old_install_never_takes_install_or_saves) {
   EXPECT(s.size() == 1 && s[0].removed && !fs::exists(settled.dir));
 }
 
+// A record line in install/ (always the player's) or in a folder the game names as the player's (mods, saves) is
+// skipped and said, its file never removed even when its sum matches; any case of the folder's name; a file at the
+// top with such a name is the record's as any other. The same for a record-less release's known names.
+TEST(old_install_never_follows_a_line_into_the_players_folders) {
+  const fs::path base = root("players"), own = base / "new";
+  Old o{base / "old"};
+  o.files = {"mw1r.exe", "install/BTECH.EXE", "Install/MW.INI", "mods/pack/a.dat", "Saves/GAME1.SAV", "mods.txt"};
+  o.make();
+  rekit::OldInstallGame g = game_for({o.dir});
+  g.players = {"mods", "saves"};
+  const std::vector<rekit::OldInstall> r = run(g, own);
+  EXPECT(r.size() == 1);
+  if (r.size() != 1) return;
+  for (const char* f : {"install/BTECH.EXE", "Install/MW.INI", "mods/pack/a.dat", "Saves/GAME1.SAV"}) EXPECT(fs::exists(o.dir / f));
+  EXPECT(!fs::exists(o.dir / "mw1r.exe") && !fs::exists(o.dir / "mods.txt"));
+  EXPECT(has(r[0].skipped, "install/BTECH.EXE: in install/, the player's") && has(r[0].skipped, "Install/MW.INI: in Install/, the player's") &&
+         has(r[0].skipped, "mods/pack/a.dat: in mods/, the player's") && has(r[0].skipped, "Saves/GAME1.SAV: in Saves/, the player's"));
+  EXPECT(has(r[0].kept, "install/") && has(r[0].kept, "mods/") && has(r[0].kept, "Saves/") && rekit::old_install_said(r[0]));
+  // By name: the same.
+  Old n{base / "names"};
+  n.record = false, n.mark = false;
+  n.files = {"mw1r.exe", "install/BTECH.EXE"};
+  n.make();
+  g.folders = {n.dir.string()};
+  g.known_names = {"mw1r.exe", "install/BTECH.EXE"};
+  const std::vector<rekit::OldInstall> b = run(g, own);
+  EXPECT(b.size() == 1 && fs::exists(n.dir / "install/BTECH.EXE") && !fs::exists(n.dir / "mw1r.exe"));
+}
+
 // Rows 7-9: untouched: a zip copy that has run (record and mark, no unins000.*), a registered InstallLocation, this
 // install's folder (and one around it or inside it), another game's folder, a Setup's with nothing to go by.
 TEST(old_install_leaves_what_isnt_an_old_setup) {

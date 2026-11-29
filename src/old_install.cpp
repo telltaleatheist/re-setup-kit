@@ -107,6 +107,20 @@ void record_lines(const std::string& text, std::vector<ManifestEntry>* out, std:
   }
 }
 
+// A first part the game names as the player's (install/ always), compared without case.
+bool players_part(const std::string& rel, const OldInstallGame& game) {
+  const size_t slash = rel.find('/');
+  if (slash == std::string::npos) return false;  // a file at the top is never a folder of the player's
+  auto same = [](const std::string& a, const std::string& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+             return std::tolower(x) == std::tolower(y);
+           });
+  };
+  const std::string first = rel.substr(0, slash);
+  if (same(first, "install")) return true;
+  return std::any_of(game.players.begin(), game.players.end(), [&](const std::string& p) { return same(first, p); });
+}
+
 bool permission(const std::error_code& ec) {
   return ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted || ec == std::errc::read_only_file_system;
 }
@@ -132,6 +146,10 @@ OldInstall clear_one(const fs::path& d, const std::string& dir, const OldInstall
     const std::string rel = safe_relative(e.path);
     if (rel.empty()) {
       r.skipped.push_back(e.path + ": leaves the folder");
+      continue;
+    }
+    if (players_part(rel, game)) {
+      r.skipped.push_back(rel + ": in " + rel.substr(0, rel.find('/')) + "/, the player's");
       continue;
     }
     ours.insert(rel.substr(0, rel.find('/')));
