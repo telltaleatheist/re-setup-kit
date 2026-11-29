@@ -1,4 +1,4 @@
-# Old installs with no uninstaller (plan, 2026-11-29)
+# Old installs with no uninstaller (plan, 2026-11-29; approved, with the game files, words and saves added)
 
 The ask: "remove the old install if it doesnt have an uninstaller anymore." When a game is installed into a new
 folder, an earlier copy of it that nothing will ever uninstall is removed, but only the files our Setup put there.
@@ -51,11 +51,24 @@ From a candidate, only these are deleted:
 
 Everything else stays: saves, cfg, mods, changed files, unknown files. The player is told what stayed.
 
+- **The game files.** An old folder's `install/` (the imported originals, with our mark in it) isn't in
+  `rebuild-files.sha256`, so this rule alone would keep it, and a big orphaned copy would stay for ever. So the
+  game's existing settle step runs first: it takes an earlier game folder's `install/` (`move_user_install`, MW3's
+  and PM's `mw3_recipe` move, the Remake's `settle_game_folder`), then the helper clears what's left. The helper
+  never deletes an `install/` itself; one that settle couldn't take stays, and is said.
+- **Saves and settings.** The never-lose-saves carry-over runs first where a game has one, and the helper never
+  deletes a save or a cfg (they're never in the record). For MW3, PM and the Remake there's nothing beside the
+  program to carry: every release kept them in the user folder (SDL's pref path, MW3 from before v1.0, the
+  Remake from mw1-v1.0.0). bt dev 3 checks the MW1 Rebuild, Inception and Revenge histories for releases that kept
+  them beside the program.
+
 - **Releases that wrote no record** (mw1r 1.0.0-1.0.2): a per-game list of known names, used only when
   `unins000.exe` is there, with no sums because none exist. The log says so ("by name: no record of sums").
-- **Words**, the same in every game, in its log and once on screen (the corner notice at the program's start, the
-  Setup's finish page or log in a silent run):
-  - "The earlier <Title> folder <D> was removed." or
+- **Words**, the same in every game. A clean removal is said in the log only. The screen is for when something
+  stayed or a retry is waiting: once, in the corner notice at the program's start, which shows one thing at a
+  time, in this order: UPDATE AVAILABLE, then this, then the SETUP hint. In the Setup, the finish page says it only
+  when something stayed; a silent run puts it in the log.
+  - "The earlier <Title> folder <D> was removed." (log only), or
   - "The earlier <Title> folder <D> was cleared; these files in it are yours and stayed: <up to 5 names>, and
     N more."
   - "The earlier <Title> folder <D> can't be cleared without an administrator; it will be tried again at the next
@@ -106,6 +119,9 @@ restricted-token normal-user run), with the same expected results:
 | record + mark, every sum matches | folder gone |
 | one file changed | it stays, said; the rest gone |
 | a save, a cfg, a mods folder added | they stay, said |
+| the player's saves or cfg in the old folder (a release that kept them beside the program) | the carry-over takes them first where the game has one; else they stay, said |
+| an orphan with a marked `install/` | `install/` moved by the game's settle step, the rest cleared |
+| a marked `install/` that settle couldn't take | it stays, said; the rest cleared |
 | record, no mark, no `unins000.dat` (a zip copy) | untouched |
 | it is a registered `InstallLocation` | untouched |
 | it is this install's folder | untouched |
@@ -119,7 +135,8 @@ ignored (a registered copy cleared); links followed.
 
 ## 8. Order
 
-1. bt dev 3: the helper and its tests (kit), with the Windows run.
+1. bt dev 3: the helper and its tests (kit), with the Windows run. At each start the game's settle step and
+   carry-over run before it.
 2. bt dev 1: MW3, PM and the Remake: each start calls the helper (with words and a retry); MW3's and PM's
    `RemoveOwnOld` switched to the sums and the Setup proof; `TidyOldDefault` kept; the Remake's `.iss` gets the
    pass (its earlier default list starts empty: one default so far, but the orphan case still applies).
