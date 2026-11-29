@@ -495,5 +495,9 @@ TEST(user_data_base_and_the_fallback_folder) {
   env.set("HOME", "");  // the account's home, only named here (nothing made there)
   const std::string named = rekit::user_data_base();
   EXPECT(!named.empty() && named.front() == '/');
+#else
+  env.set("APPDATA", "");  // the account's Roaming known folder, only named here (nothing made there)
+  const std::string named = rekit::user_data_base();
+  EXPECT(!named.empty() && named.find("Roaming") != std::string::npos);
 #endif
 }
