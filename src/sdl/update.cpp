@@ -325,7 +325,8 @@ bool move_loose_mac_app_at_start(const std::string& key, const std::string& name
 
 std::string disk_image_app(const std::string& mount, std::string* why) {
   // The .apps and the other folders directly in `dir`; false (with `why`) when it can't be read or an .app is a link.
-  const auto entries = [why](const fs::path& dir, std::vector<fs::path>* apps, std::vector<fs::path>* folders) {
+  std::string linked;  // a link to a folder met at the top (never followed): named when nothing else is there
+  const auto entries = [why, &linked](const fs::path& dir, std::vector<fs::path>* apps, std::vector<fs::path>* folders) {
     std::error_code ec;
     fs::directory_iterator it(dir, ec);
     for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
@@ -336,6 +337,7 @@ std::string disk_image_app(const std::string& mount, std::string* why) {
       const bool link = it->is_symlink(lec);
       const bool app = p.extension() == ".app";
       if (link && app) return *why = p.string() + " is a link, not an app", false;
+      if (link && name != "Applications" && it->is_directory(lec) && linked.empty()) linked = name;
       if (link || !it->is_directory(lec)) continue;
       (app ? apps : folders)->push_back(p);
     }
@@ -346,7 +348,7 @@ std::string disk_image_app(const std::string& mount, std::string* why) {
   if (!entries(mount, &apps, &folders)) return "";
   if (apps.size() > 1) return *why = "it holds " + std::to_string(apps.size()) + " apps", "";
   if (apps.size() == 1) return apps[0].string();
-  if (folders.empty()) return *why = "it holds no app", "";
+  if (folders.empty()) return *why = linked.empty() ? "it holds no app" : linked + " is a link, not a folder", "";
   if (folders.size() > 1) return *why = "it holds no app and " + std::to_string(folders.size()) + " folders", "";
   std::vector<fs::path> inner_folders;
   apps.clear();

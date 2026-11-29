@@ -156,6 +156,41 @@ TEST(update_sdl_keep_now_backs_up_saves_made_after_the_start) {
 }
 
 #if REKIT_HAVE_LIBARCHIVE
+TEST(update_sdl_install_folder) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("folder", "Demo-{tag}-linux.zip",
+          write_archive("zip", {{"Demo-v1.4.0/demo", "new"}, {"Demo-v1.4.0/data/b.txt", "b"}}));
+  const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
+  put(game / "demo", "old"), put(game / "data" / "a.txt", "a");
+  std::string werr;
+  EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &werr));
+  w.src.target = game.string(), w.src.marker = "demo";
+  std::string counts, error, file;
+  bool github = false, cancelled = false;
+  const UpdateCheck c = rekit::sdl::check_update(w.src, &counts, nullptr);
+  const std::string dir = rekit::sdl::update_dir(w.src.temp, "demo", &error);
+  EXPECT(rekit::sdl::download_update(w.src, c, dir, nullptr, &file, &github, &error, &cancelled));
+  // A stranger's folder where the old copy goes aside: nothing is changed, and no note is left.
+  put(w.root / "games" / "Demo.old" / "photo.jpg", "the player's");
+  rekit::sdl::UpdateInstall r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
+  EXPECT(!r.quit && r.words.find("is not this game's") != std::string::npos && read(game / "demo") == "old");
+  EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
+  fs::remove_all(w.root / "games" / "Demo.old");
+  // A stranger's file in the folder (a package unpacked flat into Downloads): refused, every file left where it was.
+  put(game / "taxes.pdf", "the player's");
+  r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
+  EXPECT(!r.quit && r.words.find("taxes.pdf") != std::string::npos && read(game / "taxes.pdf") == "the player's");
+  EXPECT(read(game / "demo") == "old" && read(game / "data" / "a.txt") == "a" && !fs::exists(w.root / "games" / "Demo.old"));
+  EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
+  fs::remove(game / "taxes.pdf");
+  r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
+  EXPECT(r.quit && read(game / "demo") == "new" && read(game / "data" / "b.txt") == "b" && !fs::exists(game / "data" / "a.txt"));
+  EXPECT(r.backup.empty() && !fs::exists(fs::path(dir) / "unpacked"));
+}
+#endif
+#endif
+
 // A Mac update's disk image, read as the folder it mounts as: the flat layout (every release so far, the old-name
 // copies) and <Game>/<Game>.app, with what sits beside them (the Applications link, Read me.txt, dot names); refused:
 // no app, an app that is a link, two apps, two folders, a folder with no app or two.
@@ -225,45 +260,10 @@ TEST(update_sdl_disk_image_app) {
     // A folder that is a link is not the game's folder: not followed, not counted.
     const fs::path folder_link = image("folder-link");
     fs::create_directory_symlink(elsewhere.parent_path(), folder_link / "Demo", ec);
-    refused(folder_link, "holds no app");
+    refused(folder_link, "Demo is a link, not a folder");
   }
   fs::remove_all(root, ec);
 }
-
-TEST(update_sdl_install_folder) {
-  Env env;
-  env.set("RE_KIT_TEST", nullptr);
-  World w("folder", "Demo-{tag}-linux.zip",
-          write_archive("zip", {{"Demo-v1.4.0/demo", "new"}, {"Demo-v1.4.0/data/b.txt", "b"}}));
-  const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
-  put(game / "demo", "old"), put(game / "data" / "a.txt", "a");
-  std::string werr;
-  EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &werr));
-  w.src.target = game.string(), w.src.marker = "demo";
-  std::string counts, error, file;
-  bool github = false, cancelled = false;
-  const UpdateCheck c = rekit::sdl::check_update(w.src, &counts, nullptr);
-  const std::string dir = rekit::sdl::update_dir(w.src.temp, "demo", &error);
-  EXPECT(rekit::sdl::download_update(w.src, c, dir, nullptr, &file, &github, &error, &cancelled));
-  // A stranger's folder where the old copy goes aside: nothing is changed, and no note is left.
-  put(w.root / "games" / "Demo.old" / "photo.jpg", "the player's");
-  rekit::sdl::UpdateInstall r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
-  EXPECT(!r.quit && r.words.find("is not this game's") != std::string::npos && read(game / "demo") == "old");
-  EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
-  fs::remove_all(w.root / "games" / "Demo.old");
-  // A stranger's file in the folder (a package unpacked flat into Downloads): refused, every file left where it was.
-  put(game / "taxes.pdf", "the player's");
-  r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
-  EXPECT(!r.quit && r.words.find("taxes.pdf") != std::string::npos && read(game / "taxes.pdf") == "the player's");
-  EXPECT(read(game / "demo") == "old" && read(game / "data" / "a.txt") == "a" && !fs::exists(w.root / "games" / "Demo.old"));
-  EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
-  fs::remove(game / "taxes.pdf");
-  r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
-  EXPECT(r.quit && read(game / "demo") == "new" && read(game / "data" / "b.txt") == "b" && !fs::exists(game / "data" / "a.txt"));
-  EXPECT(r.backup.empty() && !fs::exists(fs::path(dir) / "unpacked"));
-}
-#endif
-#endif
 
 // The start-up check: once a day, never when the player unticked it, the launcher started the game or in a test run.
 TEST(update_sdl_start_check_rules) {
