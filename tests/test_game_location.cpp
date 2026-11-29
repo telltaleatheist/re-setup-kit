@@ -316,5 +316,23 @@ TEST(move_user_install_moves_once) {
   fill(from), put(fs::path(to.string() + ".part") / "mine.txt", "a player's");
   m = rekit::move_user_install(from.string(), to.string(), owned);
   EXPECT(!m.moved && whole(from) && read(fs::path(to.string() + ".part") / "mine.txt") == "a player's");
+  // Links (a junction on Windows, a symlink here): never followed. A from that is itself a link is refused, the folder it
+  // points at untouched; a link inside, met by a copy, is neither copied nor followed, and what it points at survives.
+  const fs::path real = base / "i" / "real", outside = base / "i" / "outside";
+  fill(real), put(outside / "keep.txt", "a player's");
+  from = base / "i" / "user" / "install", to = base / "i" / "L" / "install";
+  fs::create_directories(from.parent_path());
+  fs::create_directory_symlink(real, from, ec);
+  if (!ec) {
+    m = rekit::move_user_install(from.string(), to.string(), owned);
+    EXPECT(!m.moved && whole(real) && !fs::exists(to) && m.why.find("a link") != std::string::npos);
+    from = base / "j" / "user" / "install", to = base / "j" / "L" / "install";
+    fill(from);
+    fs::create_directory_symlink(outside, from / "elsewhere", ec);
+    m = rekit::move_user_install(from.string(), to.string(), owned);  // REKIT_MOVE_COPY is still set: the copy
+    std::printf("  links: %s\n", m.why.c_str());
+    EXPECT(m.moved && whole(to) && !fs::exists(to / "elsewhere") && !fs::exists(from) &&
+           read(outside / "keep.txt") == "a player's" && m.why.find("1 links inside not copied") != std::string::npos);
+  }
   fs::remove_all(base, ec);
 }

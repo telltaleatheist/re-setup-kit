@@ -10,6 +10,11 @@
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace rekit {
@@ -124,19 +129,69 @@ bool move_mac_app_into(const std::string& app, const std::string& folder, const 
   return true;
 }
 
+namespace {
+// A symbolic link, or on Windows any reparse point (a junction, which MinGW's std::filesystem takes for a plain folder
+// and would walk into): never followed by the move's copy or removal.
+bool is_link(const fs::path& p) {
+  std::error_code ec;
+  if (fs::is_symlink(fs::symlink_status(p, ec))) return true;
+#if defined(_WIN32)
+  const DWORD a = GetFileAttributesW(p.wstring().c_str());
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+  return false;
+#endif
+}
+
+// The regular files under `dir` (relative) and their sizes, one level at a time; links are counted, not entered.
+bool walk_files(const fs::path& dir, const fs::path& rel, std::vector<std::pair<fs::path, uintmax_t>>* files, int* links,
+                std::error_code& ec) {
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    const fs::path p = it->path(), r = rel / p.filename();
+    if (is_link(p)) {
+      ++*links;
+      continue;
+    }
+    if (it->is_directory(ec)) {
+      if (!walk_files(p, r, files, links, ec)) return false;
+    } else if (it->is_regular_file(ec)) {
+      const uintmax_t n = it->file_size(ec);
+      if (ec) return false;
+      files->push_back({r, n});
+    }
+  }
+  return !ec;
+}
+
+// `dir` and what is in it removed, a link inside removed as a link (never what it points at).
+void remove_tree(const fs::path& dir, std::error_code& ec) {
+  std::error_code e;
+  for (fs::directory_iterator it(dir, e), end; !e && it != end; it.increment(e)) {
+    const fs::path p = it->path();
+    if (!is_link(p) && it->is_directory(e)) remove_tree(p, ec);
+    else if (!fs::remove(p, e) || e) ec = e ? e : std::make_error_code(std::errc::io_error);
+  }
+  if (e) ec = e;
+  fs::remove(dir, e);
+  if (e) ec = e;
+}
+}  // namespace
+
 InstallMove move_user_install(const std::string& from, const std::string& to, const std::function<bool(const std::string&)>& owned) {
   InstallMove r;
   std::error_code ec;
   const fs::path f(from), t(to), part = fs::path(to + ".part");
   if (from.empty() || to.empty() || !fs::is_directory(f, ec)) return r.why = "no game files in " + from + " to move", r;
   if (fs::exists(t, ec) && fs::equivalent(f, t, ec)) return r.why = "the game files are already in " + to, r;
+  if (is_link(f)) return r.why = from + " is a link to somewhere else: the game files are read where they are", r;
   if (!owned || !owned(from)) return r.why = from + " is not the game's own copy: read where it is", r;
   if (fs::exists(t, ec) && !(fs::is_directory(t, ec) && fs::is_empty(t, ec)))
     return r.why = to + " already holds files: the game files stay in " + from, r;
   fs::create_directories(t.parent_path(), ec);
   if (fs::exists(part, ec)) {  // a stopped move's, by its mark; anything else is left alone
-    if (!fs::is_regular_file(part / kMovePartMark, ec)) return r.why = part.string() + " is in the way: the game files stay in " + from, r;
-    fs::remove_all(part, ec);
+    if (is_link(part) || !fs::is_regular_file(part / kMovePartMark, ec))
+      return r.why = part.string() + " is in the way: the game files stay in " + from, r;
+    remove_tree(part, ec);
     if (ec) return r.why = "a stopped move's " + part.string() + " could not be cleared: the game files stay in " + from, r;
   }
   if (fs::is_directory(t, ec)) fs::remove(t, ec);  // empty: Windows renames onto no folder, even an empty one
@@ -145,15 +200,12 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
     fs::rename(f, t, ec);
     if (!ec) return r.moved = true, r.why = "the game files moved from " + from + " to " + to, r;
   }
-  // Another disk (or a rename refused): a copy, a check, then a removal.
+  // Another disk (or a rename refused): a copy, a check, then a removal. Links inside are not copied (nor followed).
   uintmax_t need = 0;
   std::vector<std::pair<fs::path, uintmax_t>> files;
-  for (auto it = fs::recursive_directory_iterator(f, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-    if (!it->is_regular_file(ec)) continue;
-    const uintmax_t n = it->file_size(ec);
-    if (ec) break;
-    files.push_back({fs::relative(it->path(), f, ec), n}), need += n;
-  }
+  int links = 0;
+  walk_files(f, fs::path(), &files, &links, ec);
+  for (const auto& e : files) need += e.second;
   if (ec) return r.why = from + " could not be read through (" + ec.message() + "): the game files stay there", r;
   uintmax_t free = fs::space(t.parent_path(), ec).available;
   if (const char* s = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_FREE") : nullptr; s && *s)  // checks: the room
@@ -162,7 +214,7 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
     return r.why = "not enough room beside " + to + " for the game files (" + std::to_string(need >> 20) + " MB): read where they are, in " + from, r;
   auto give_up = [&](const std::string& what) {
     std::error_code e;
-    fs::remove_all(part, e);
+    remove_tree(part, e);
     r.why = what + ": nothing moved, the game files stay in " + from;
     return r;
   };
@@ -179,8 +231,10 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
   fs::rename(part, t, ec);
   if (ec) return give_up("could not put the copy in place (" + ec.message() + ")");
   r.moved = true;
-  fs::remove_all(f, ec);
-  r.why = "the game files copied from " + from + " to " + to + " (another disk)" +
+  if (is_link(f)) ec = std::make_error_code(std::errc::operation_not_permitted);  // changed since it was looked at
+  else remove_tree(f, ec);
+  r.why = "the game files copied from " + from + " to " + to + " (another disk" +
+          (links ? ", " + std::to_string(links) + " links inside not copied" : std::string()) + ")" +
           (ec ? ", but the old copy could not be removed: delete " + from + " by hand" : " and the old copy removed");
   return r;
 }
