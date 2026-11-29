@@ -24,12 +24,13 @@ ships with it: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 `tools/macos/sign_notarize.sh` signs a game's (or the launcher's) Mac app and
 DMG with a Developer ID, and notarizes and staples the DMG, so the game opens
-like any other app. A game's `make_app.sh` calls it in three steps:
+like any other app. A game's `make_app.sh` calls it in four steps:
 
 ```sh
 MODE=$(extern/re-setup-kit/tools/macos/sign_notarize.sh check)   # "notarize" or "unsigned"; refuses otherwise
 extern/re-setup-kit/tools/macos/sign_notarize.sh app "$APP" --entitlements my.entitlements
-# ... the DMG built from the signed app ...
+extern/re-setup-kit/tools/macos/sign_notarize.sh notarize "$APP"  # its own ticket, before any image is made of it
+# ... the DMG built from the signed, stapled app ...
 extern/re-setup-kit/tools/macos/sign_notarize.sh dmg "$DMG" "$APP"
 ```
 
@@ -39,7 +40,10 @@ too), so no name or team ID is ever in a repo. A build that would not be
 notarized is refused unless `RE_ALLOW_UNSIGNED=1` is set, for development
 and check builds. `check` says which kind of build this is, so a game can
 pick its read-me's first-open paragraph by it. The script's header lists
-every option.
+every option. Nothing may start the app before `notarize` staples it: once
+its code is notarized, macOS protects a launched bundle and the staple fails
+(Error 73). A build's own smoke start runs an unlaunched `ditto` copy, which
+has the same code directory hash.
 
 Gatekeeper checks only what carries the quarantine flag (a browser's
 download). A game the launcher downloads and installs itself has none, so a

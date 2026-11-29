@@ -19,6 +19,12 @@
 #       With an identity: the hardened runtime and a secure timestamp, as notarization requires. --entitlements
 #       is APP's own; --entitlements-for gives a file inside APP (a path relative to APP) its own. Then
 #       codesign --verify --deep --strict.
+#   sign_notarize.sh notarize APP
+#       When notarizing: APP zipped (ditto), submitted (--wait), refused with Apple's log unless Accepted, its
+#       ticket stapled to APP, validated, and Gatekeeper's verdict checked. Run it before any image is made from
+#       APP, so every image carries a stapled app. Nothing may start APP before its staple: macOS protects a
+#       launched bundle once its code is notarized, and the staple then fails (Error 73). A smoke start runs an
+#       unlaunched ditto copy, which has the same code directory hash. Without notarizing, nothing is done.
 #   sign_notarize.sh dmg DMG [APP]
 #       DMG signed. When notarizing: submitted (--wait), refused with Apple's log unless Accepted, its ticket
 #       stapled to DMG and to APP (the same app as inside it, when given), validated, and Gatekeeper's verdict
@@ -102,15 +108,11 @@ cmd_app() {
   codesign --verify --deep --strict --verbose=2 "$app"
 }
 
-cmd_dmg() {
-  local dmg="${1:?sign_notarize.sh dmg DMG [APP]}" app="${2:-}"
-  [ -f "$dmg" ] || { echo "no DMG: $dmg" >&2; exit 1; }
-  decide
-  if [ "$ID" != "-" ]; then codesign --force --timestamp --sign "$ID" "$dmg"; fi
-  [ "$NOTARIZE" = 1 ] || return 0
-  echo "Notarizing $dmg (a few minutes)..."
+# FILE notarized, or exit 1 with Apple's log.
+submit() {
   local said status
-  said=$(xcrun notarytool submit "$dmg" --keychain-profile "$PROFILE" --wait --output-format json) || true
+  echo "Notarizing $2 (a few minutes)..."
+  said=$(xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait --output-format json) || true
   status=$(printf '%s' "$said" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("status",""), d.get("id",""))' 2>/dev/null || true)
   if [ "${status%% *}" != "Accepted" ]; then
     echo "notarization: ${status:-no answer}" >&2
@@ -118,11 +120,43 @@ cmd_dmg() {
     exit 1
   fi
   echo "notarization: Accepted (${status#* })"
-  xcrun stapler staple "$dmg"
+}
+# The ticket stapled to PATH, retried while Apple's servers catch up with a fresh notarization.
+staple() {
+  local i
+  for i in 1 2 3 4 5; do
+    xcrun stapler staple "$1" && return 0
+    [ "$i" = 5 ] || { echo "stapler: try $i of 5 failed, again in 30 s" >&2; sleep 30; }
+  done
+  echo "stapler: $1 could not be stapled" >&2
+  exit 1
+}
+cmd_notarize() {
+  local app="${1:?sign_notarize.sh notarize APP}"
+  [ -d "$app/Contents" ] || { echo "not an app: $app" >&2; exit 1; }
+  app="${app%/}"
+  decide
+  [ "$NOTARIZE" = 1 ] || return 0
+  local tmp; tmp=$(mktemp -d)
+  ditto -c -k --keepParent "$app" "$tmp/app.zip"
+  submit "$tmp/app.zip" "$app"
+  rm -rf "$tmp"
+  staple "$app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute --verbose=2 "$app"
+}
+cmd_dmg() {
+  local dmg="${1:?sign_notarize.sh dmg DMG [APP]}" app="${2:-}"
+  [ -f "$dmg" ] || { echo "no DMG: $dmg" >&2; exit 1; }
+  decide
+  if [ "$ID" != "-" ]; then codesign --force --timestamp --sign "$ID" "$dmg"; fi
+  [ "$NOTARIZE" = 1 ] || return 0
+  submit "$dmg" "$dmg"
+  staple "$dmg"
   xcrun stapler validate "$dmg"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
   if [ -n "$app" ]; then
-    xcrun stapler staple "$app"
+    staple "$app"
     spctl --assess --type execute --verbose=2 "$app"
   fi
 }
@@ -132,6 +166,7 @@ case "${1:-}" in
     decide
     if [ "$NOTARIZE" = 1 ]; then echo notarize; else echo "note: not notarized: $WHY (RE_ALLOW_UNSIGNED=1)" >&2; echo unsigned; fi ;;
   app) shift; cmd_app "$@" ;;
+  notarize) shift; cmd_notarize "$@" ;;
   dmg) shift; cmd_dmg "$@" ;;
   *) usage ;;
 esac
