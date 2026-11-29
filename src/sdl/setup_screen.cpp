@@ -986,6 +986,7 @@ void Screen::next_need() {
     for (const OriginalSource& s : sources)
       if (fs::path(got.install_dir).filename().string() == s.name) sha = s.sha256, name = s.name;
     InstallResult r = install_one(n, all, user, got.install_dir, sha, name, f, 0.6);
+    if (r.ok && r.detail.empty()) r.detail = got.detail;  // a source left on the way, for the log
     std::error_code ec;
     fs::remove(got.install_dir, ec);  // the kit's own download, in its marked folder
     return r;
@@ -1116,7 +1117,7 @@ void Screen::finish_work() {
   if (kind == Work::kNeed) {
     NeedRow& row = rows_[work_row];
     const std::string& title = g_.needs[work_row].title;
-    if (r.ok) row.where = r.install_dir, row.why.clear(), say("needs: %s installed at %s", title, r.install_dir);
+    if (r.ok) row.where = r.install_dir, row.why.clear(), say("needs: %s installed at %s", title, r.install_dir + (r.detail.empty() ? "" : " (" + r.detail + ")"));
     else row.why = r.summary, say("needs: %s not installed: %s", title, r.summary + (r.detail.empty() ? "" : " (" + r.detail + ")"));
     if (r.cancelled || own) {
       queue_.clear();
@@ -1144,6 +1145,7 @@ void Screen::finish_work() {
                      r.cancelled);
     }
     downloaded_ = r.install_dir;
+    if (!r.detail.empty()) say("original: %s", r.detail);  // a source left for the next (too slow, too long)
     say("original: downloaded %s", r.summary);
     return picked(kFind, downloaded_);  // looked at as a pick of that file
   }

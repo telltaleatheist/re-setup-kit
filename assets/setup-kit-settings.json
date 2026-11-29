@@ -40,5 +40,13 @@
   "download_slow_bytes_per_second": 1024,
   "_download_slow_bytes_per_second": "1 to 65536, bytes a second: a download slower than this...",
   "download_slow_seconds": 60,
-  "_download_slow_seconds": "15 to 600, seconds: ...for this long is given up"
+  "_download_slow_seconds": "15 to 600, seconds: ...for this long is given up",
+  "download_switch_after_seconds": 60,
+  "_download_switch_after_seconds": "15 to 1800, seconds: a game's original files are left for the next listed source (never the last) only after this long",
+  "download_switch_window_seconds": 30,
+  "_download_switch_window_seconds": "10 to 300, seconds: the download's speed is its average over this long (at most the time above)",
+  "download_switch_bytes_per_second": 262144,
+  "_download_switch_bytes_per_second": "0 to 10485760, bytes a second: slower than this, the next source is tried (0: never)",
+  "download_switch_max_seconds": 1200,
+  "_download_switch_max_seconds": "0 to 7200, seconds: or when at that speed it would end after this long from its start (0: never)"
 }

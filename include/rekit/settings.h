@@ -32,6 +32,11 @@ struct KitSettings {
   int download_connect_seconds = 20;    // 5 to 120
   int download_slow_bytes_per_second = 1024;  // 1 to 65536: a download slower than this...
   int download_slow_seconds = 60;       // 15 to 600: ...for this long is given up
+  // A game's original files left for the next listed source (rekit/slow_watch.h; 2026-11-29), never the last one:
+  int download_switch_after_seconds = 60;      // 15 to 1800: the grace, from the source's first request
+  int download_switch_window_seconds = 30;     // 10 to 300: the speed is the average over this long (at most the grace)
+  int download_switch_bytes_per_second = 262144;  // 0 to 10485760: slower than this after the grace (0: never)
+  int download_switch_max_seconds = 1200;      // 0 to 7200: or at that speed it would end after this long (0: never)
   int live_every_hours = 4;             // 1 to 168: the signed catalog asked again for these values at most this often
 };
 

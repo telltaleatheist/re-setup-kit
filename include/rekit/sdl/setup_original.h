@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "rekit/original.h"
+#include "rekit/slow_watch.h"
 #include "rekit/sdl/setup_screen.h"
 
 namespace rekit::sdl {
@@ -48,8 +49,13 @@ bool catalog_sources(const std::vector<std::string>& catalogs, const std::vector
                      const std::string& dir, bool allow_file, const std::function<bool(double)>& go_on,
                      std::vector<OriginalSource>* out, std::string* why, const std::string& game_version = "");
 
+// The kit's settings' download_switch_* values as a SlowWatch rule.
+SlowRule slow_rule();
 // Each source in turn into `dir`/its name, checked; the first whole and matching one's path. A failed one is removed
-// and the next tried. ok false with the reasons ("; " between them) in summary, or cancelled.
+// and the next tried; so is one too slow, or too long at its speed, while a later one is listed (slow_rule(), from the
+// kit's settings; rekit/slow_watch.h), its part removed and the next started from its first byte. ok false with the
+// reasons ("; " between them) in detail, or cancelled (the player's cancel only). ok with detail: the sources left
+// on the way and why, for the log.
 InstallResult fetch_original(const std::vector<OriginalSource>& sources, const std::string& dir, bool allow_file,
                              const ProgressFn& progress);
 

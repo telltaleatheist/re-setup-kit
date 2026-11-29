@@ -223,6 +223,29 @@ Nothing is fetched unless the catalog lists a source and the player asks.
   source may give `"game_min"` (a dotted version); it is skipped unless
   `Game::version` (the program's version or release tag, `pm-v1.2.12`
   read as 1.2.12) is known and not lower.
+- **A slow source is left for the next (2026-11-29).** Each source is
+  tried in turn, and curl still gives one up when it stalls
+  (`download_slow_*`). While a later source is listed, `fetch_original`
+  also leaves one that is too slow or would take too long
+  (`rekit/slow_watch.h`, the same rule for the launcher's own fetch). After
+  `download_switch_after_seconds` (60) from its first request, its speed
+  is the average over the last `download_switch_window_seconds` (30, at
+  most the grace). Under `download_switch_bytes_per_second` (256 KB/s), it
+  is too slow. At that speed, if it would end after
+  `download_switch_max_seconds` (20 min) from its first request, it is
+  too long: a 600 MB image at 400 KB/s moves on, and a nearly done one
+  stays. 0 turns either rule off.
+  - The next source is another file (the compact repack has its own bytes,
+    size and SHA-256), so it starts from its first byte, and the part of
+    the one left is removed.
+  - The last source is never left this way.
+  - The player sees the same stage words, with the next file's name on the
+    second line. The log says which source was left, why and for which
+    ("too slow (90 KB/s over the last 30 s, under 256 KB/s after 60 s)",
+    "would take about 25 min more"), also when the next one arrives.
+  - The values are in the kit's settings, clamped, so the shipped file,
+    the catalog's live layer and the player's own file can set them
+    (Settings below).
 
 - **The recipe names it**: `Game::original_catalogs` (the https://
   addresses of one catalog, JSON shaped as mw3-re's `catalog/games.json`,

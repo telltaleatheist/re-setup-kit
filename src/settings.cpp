@@ -157,6 +157,10 @@ KitSettings read_kit_settings(const std::string& text, const KitSettings& base,
   whole("download_connect_seconds", 5, 120, &s.download_connect_seconds);
   whole("download_slow_bytes_per_second", 1, 65536, &s.download_slow_bytes_per_second);
   whole("download_slow_seconds", 15, 600, &s.download_slow_seconds);
+  whole("download_switch_after_seconds", 15, 1800, &s.download_switch_after_seconds);
+  whole("download_switch_window_seconds", 10, 300, &s.download_switch_window_seconds);
+  whole("download_switch_bytes_per_second", 0, 10485760, &s.download_switch_bytes_per_second);
+  whole("download_switch_max_seconds", 0, 7200, &s.download_switch_max_seconds);
   whole("live_every_hours", 1, 168, &s.live_every_hours);
   auto https = [](const std::string& u) {
     return u.rfind("https://", 0) == 0 && u.size() > 8 && u.size() < 2048 && u.find_first_of(" \t\r\n\"<>") == std::string::npos;

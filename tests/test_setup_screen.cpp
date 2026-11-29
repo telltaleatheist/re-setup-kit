@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -32,6 +33,7 @@
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_screen.h"
 #include "rekit/sdl/setup_original.h"
+#include "rekit/settings.h"
 #include "test_keys.h"
 
 namespace fs = std::filesystem;
@@ -954,6 +956,125 @@ TEST(setup_original_download_resumes_after_a_dropped_connection) {
     EXPECT(asked.size() == (ranges ? 2u : 3u));
     if (ranges) EXPECT(asked.size() > 1 && asked[1].find("Range: bytes=" + std::to_string(body.size() / 2) + "-") != std::string::npos);
   }
+}
+#endif
+
+#if !defined(_WIN32)
+// A slow source left for the next (2026-11-29, rekit/slow_watch.h): a stand-in server on this computer sends the first
+// source at about 20 KB/s and the second at full speed; the rule's times divided by 20 (REKIT_SWITCH_DIVIDE: a 3 s
+// grace, a 1.5 s window, 60 s in all). Too slow: left at the grace for the second, which arrives whole; too long at
+// its speed (the floor off): the same; both rules off: the first finishes; the player's cancel: cancelled, nothing
+// asked of the second. The first's part never stays.
+TEST(setup_original_leaves_a_slow_source_for_the_next) {
+  auto body_of = [](size_t n, int seed) {
+    std::string b(n, '\0');
+    for (size_t i = 0; i < n; ++i) b[i] = static_cast<char>((i * 131 + i / 7 + static_cast<size_t>(seed)) & 0xff);
+    return b;
+  };
+  const std::string big = body_of(3 * 1000 * 1000, 1), small = body_of(60 * 1000, 2), fast = body_of(2 * 1000 * 1000, 3);
+  const auto sum = [](const std::string& b) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(b.data()), b.size()); };
+  const std::string prog = tmp("slow-prog");
+  std::error_code ec;
+  fs::create_directories(prog, ec);
+  struct Case {
+    const char* name;
+    const char* settings;
+    bool small_first, cancel;
+    const char* logged;  // in the result's detail, "" none
+    bool second;         // the file kept is the second source's
+  };
+  const Case cases[] = {
+      {"too slow", "{}", false, false, "too slow (", true},
+      {"too long", R"({"download_switch_bytes_per_second": 0})", false, false, "would take about 3 min more", true},
+      {"both off", R"({"download_switch_bytes_per_second": 0, "download_switch_max_seconds": 0})", true, false, "", false},
+      {"cancelled", "{}", false, true, "", false},
+  };
+  for (const Case& c : cases) {
+    const int srv = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK), a.sin_port = 0;
+    EXPECT(srv >= 0 && bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && listen(srv, 4) == 0);
+    socklen_t al = sizeof a;
+    getsockname(srv, reinterpret_cast<sockaddr*>(&a), &al);
+    const std::string first = c.small_first ? small : big;
+    std::vector<std::string> asked;
+    std::thread server([&] {
+      for (;;) {
+        const int k = accept(srv, nullptr, nullptr);
+        if (k < 0) return;
+#if defined(SO_NOSIGPIPE)
+        const int one = 1;
+        setsockopt(k, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+        std::string req;
+        char buf[2048];
+        while (req.find("\r\n\r\n") == std::string::npos) {
+          const ssize_t got = recv(k, buf, sizeof buf, 0);
+          if (got <= 0) break;
+          req.append(buf, static_cast<size_t>(got));
+        }
+        const bool slow = req.rfind("GET /first", 0) == 0;
+        asked.push_back(slow ? "first" : "second");
+        const std::string& b = slow ? first : fast;
+        const std::string out = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(b.size()) + "\r\n\r\n" + b;
+#if defined(MSG_NOSIGNAL)
+        const int flags = MSG_NOSIGNAL;
+#else
+        const int flags = 0;
+#endif
+        for (size_t at = 0; at < out.size();) {  // the first: 2 KB each 100 ms
+          const size_t piece = slow ? std::min<size_t>(2000, out.size() - at) : out.size() - at;
+          const ssize_t sent = send(k, out.data() + at, piece, flags);
+          if (sent <= 0) break;
+          at += static_cast<size_t>(sent);
+          if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        close(k);
+      }
+    });
+    put(fs::path(prog) / "setup-kit-settings.json", c.settings);
+    rekit::reset_kit_settings();
+    rekit::load_kit_settings(prog, "", nullptr);
+    Env env;
+    env.set("REKIT_LOCAL_HTTP", "1"), env.set("REKIT_SWITCH_DIVIDE", "20");
+    const std::string base = "http://127.0.0.1:" + std::to_string(ntohs(a.sin_port));
+    std::vector<rekit::OriginalSource> sources(2);
+    sources[0].url = base + "/first.zip", sources[0].name = "first.zip", sources[0].size = first.size(), sources[0].sha256 = sum(first);
+    sources[1].url = base + "/second.zip", sources[1].name = "second.zip", sources[1].size = fast.size(), sources[1].sha256 = sum(fast);
+    sources[1].compact = true;
+    const std::string dir = tmp(std::string("slow-") + c.name);
+    fs::remove_all(dir, ec), fs::create_directories(dir, ec);
+    std::vector<std::string> shown;
+    const uint64_t t0 = SDL_GetTicks();
+    const rekit::sdl::InstallResult r = rekit::sdl::fetch_original(sources, dir, false, [&](const rekit::sdl::Progress& p) {
+      if (shown.empty() || shown.back() != p.message) shown.push_back(p.message);
+      return !(c.cancel && SDL_GetTicks() - t0 > 1000);
+    });
+    const uint64_t took = SDL_GetTicks() - t0;
+    shutdown(srv, SHUT_RDWR), close(srv);
+    server.join();
+    rekit::reset_kit_settings();
+    std::printf("  %s: ok %d cancelled %d in %llu ms, asked %zu, kept %s; %s\n", c.name, r.ok, r.cancelled,
+                static_cast<unsigned long long>(took), asked.size(), r.install_dir.c_str(), r.detail.c_str());
+    EXPECT(!fs::exists(fs::path(dir) / "first.zip.part") && !fs::exists(fs::path(dir) / "second.zip.part"));
+    if (c.cancel) {
+      EXPECT(r.cancelled && !r.ok && asked == std::vector<std::string>{"first"} && !fs::exists(fs::path(dir) / "first.zip"));
+      continue;
+    }
+    EXPECT(r.ok && !r.cancelled);
+    EXPECT(r.install_dir == (fs::path(dir) / (c.second ? "second.zip" : "first.zip")).string());
+    EXPECT(read(r.install_dir) == (c.second ? fast : first));
+    EXPECT(asked == (c.second ? std::vector<std::string>{"first", "second"} : std::vector<std::string>{"first"}));
+    if (c.second) {
+      EXPECT(r.detail.find(std::string("first.zip from 127.0.0.1: ") + c.logged) == 0 &&
+             r.detail.find(": trying second.zip from 127.0.0.1") != std::string::npos);
+      EXPECT(!fs::exists(fs::path(dir) / "first.zip") && shown.size() == 2 && shown[1] == "second.zip");
+      EXPECT(took >= 3000 && took < 6000);  // left at the grace (3 s here), not at curl's stall limit
+    } else {
+      EXPECT(r.detail.empty());
+    }
+  }
+  fs::remove_all(prog, ec);
 }
 #endif
 

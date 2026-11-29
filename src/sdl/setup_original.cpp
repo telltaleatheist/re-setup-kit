@@ -12,6 +12,7 @@
 #include "rekit/hash.h"
 #include "rekit/settings.h"
 #include "rekit/sign.h"
+#include "rekit/slow_watch.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -230,6 +231,28 @@ bool catalog_sources(const std::vector<std::string>& catalogs, const std::vector
   return read_original(text, key, allow_file, out, why, game_version);
 }
 
+SlowRule slow_rule() {
+  const KitSettings& k = kit_settings();
+  // REKIT_SWITCH_DIVIDE (checks, with REKIT_LOCAL_HTTP only): the rule's times divided by it, so a check waits seconds.
+  int64_t divide = 1;
+  if (const char* d = SDL_getenv("REKIT_SWITCH_DIVIDE"); d && *d && SDL_getenv("REKIT_LOCAL_HTTP")) divide = std::max(1L, std::atol(d));
+  SlowRule r;
+  r.after_ms = int64_t{k.download_switch_after_seconds} * 1000 / divide;
+  r.window_ms = int64_t{k.download_switch_window_seconds} * 1000 / divide;
+  r.min_bytes_per_second = k.download_switch_bytes_per_second;
+  r.max_ms = int64_t{k.download_switch_max_seconds} * 1000 / divide;
+  return r;
+}
+
+namespace {
+std::string host_of(const std::string& url) {
+  const size_t at = url.find("://");
+  if (at == std::string::npos) return url;
+  const size_t end = url.find_first_of("/:?#", at + 3);
+  return url.substr(at + 3, end == std::string::npos ? std::string::npos : end - at - 3);
+}
+}  // namespace
+
 InstallResult fetch_original(const std::vector<OriginalSource>& sources, const std::string& dir, bool allow_file,
                              const ProgressFn& progress) {
   InstallResult r;
@@ -241,10 +264,26 @@ InstallResult fetch_original(const std::vector<OriginalSource>& sources, const s
     const fs::path file = fs::path(dir) / s.name;
     const double from = static_cast<double>(n) / static_cast<double>(sources.size());
     const double span = 1.0 / static_cast<double>(sources.size());
-    bool cancelled = false, arrived = true;
+    bool cancelled = false, arrived = true, switched = false;
     std::string bad;
-    const auto bar = [&](double f) { return progress({"Getting the original game files", from + span * 0.9 * f, s.name}); };
+    // Too slow, or too long at its speed, while a later source is listed (rekit/slow_watch.h): left for the next one,
+    // started from its first byte (another file: its own bytes, size and SHA-256), the part of this one removed.
+    SlowWatch watch(slow_rule(), s.size, n + 1 == sources.size());
+    const uint64_t started = SDL_GetTicks();
+    const auto bar = [&](double f) {
+      if (!progress({"Getting the original game files", from + span * 0.9 * f, s.name})) return false;
+      if (watch.sample(static_cast<int64_t>(SDL_GetTicks() - started), static_cast<uint64_t>(f * static_cast<double>(s.size))))
+        return switched = true, false;
+      return true;
+    };
     if (!fetch_url(s.url, file.string(), s.size, 0, allow_file, bar, &bad, &cancelled)) {
+      if (switched) {
+        const OriginalSource& next = sources[n + 1];
+        why += (why.empty() ? "" : "; ") + s.name + " from " + host_of(s.url) + ": " + watch.why() + ": trying " + next.name + " from " +
+               host_of(next.url);
+        fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
+        continue;
+      }
       if (cancelled) return fs::remove(file, ec), r.cancelled = true, r.summary = "The download was canceled.", r;
       arrived = false;
     } else if (const uint64_t got = static_cast<uint64_t>(fs::file_size(file, ec)); ec || got != s.size) {
@@ -254,7 +293,7 @@ InstallResult fetch_original(const std::vector<OriginalSource>& sources, const s
     } else if (sha256_path_hex(file) != s.sha256) {
       bad = "it does not match its SHA-256";
     } else {
-      r.ok = true, r.install_dir = file.string(), r.summary = s.name;
+      r.ok = true, r.install_dir = file.string(), r.summary = s.name, r.detail = why;  // detail: any source left on the way
       return r;
     }
     why += (why.empty() ? "" : "; ") + bad;
