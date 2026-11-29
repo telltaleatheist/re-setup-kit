@@ -115,6 +115,13 @@ if(PROJECT_IS_TOP_LEVEL)
     target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp)
     target_link_libraries(rekit_tests PRIVATE rekit_sdl)
   endif()
+  # On Windows the DLLs it links (SDL3.dll) copied beside rekit_tests.exe, so it starts from its own folder with no
+  # PATH set up first. None to copy (a static SDL, no SDL layer): nothing is run.
+  if(WIN32 AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+    add_custom_command(TARGET rekit_tests POST_BUILD
+      COMMAND "$<$<BOOL:$<TARGET_RUNTIME_DLLS:rekit_tests>>:${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:rekit_tests>;$<TARGET_FILE_DIR:rekit_tests>>"
+      COMMAND_EXPAND_LISTS)
+  endif()
 endif()
 
 # The update engine's demo game for real-system runs (tools/update_demo): two builds, v1.2.0 and v1.4.0, signed with
