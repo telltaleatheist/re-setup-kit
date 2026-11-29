@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <vector>
 
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
@@ -186,13 +187,33 @@ void writable(const fs::path& p) {
   std::error_code ec;
   fs::permissions(p, fs::perms::owner_write, fs::perm_options::add | fs::perm_options::nofollow, ec);
 }
-// A rename refused only because `to` is on another disk (EXDEV; Windows' ERROR_NOT_SAME_DEVICE).
-bool other_disk(const std::error_code& ec) {
+// A rename refused because `to` is on another disk (EXDEV; Windows' ERROR_NOT_SAME_DEVICE). Windows refuses a folder
+// moved to another volume as ERROR_ACCESS_DENIED instead (bt dev 2, 2026-11-29: E: to C:), so there a refused rename
+// whose two volumes differ is another disk too.
+bool other_disk(const std::error_code& ec, const fs::path& from, const fs::path& to) {
   if (ec == std::errc::cross_device_link) return true;
 #if defined(_WIN32)
   if (ec.category() == std::system_category() && ec.value() == ERROR_NOT_SAME_DEVICE) return true;
+  std::vector<wchar_t> a(32768), b(32768);
+  if (GetVolumePathNameW(from.wstring().c_str(), a.data(), static_cast<DWORD>(a.size())) &&
+      GetVolumePathNameW(to.parent_path().wstring().c_str(), b.data(), static_cast<DWORD>(b.size())))
+    return _wcsicmp(a.data(), b.data()) != 0;
+#else
+  (void)from, (void)to;
 #endif
   return false;
+}
+// What a fill copied into `to` (the files `from` holds, by name), and the folders that leaves empty, removed; anything
+// else in `to` stays.
+void clear_copied(const fs::path& to, const std::vector<std::pair<fs::path, uintmax_t>>& files) {
+  std::error_code ec;
+  for (const auto& e : files) {
+    const fs::path p = to / e.first;
+    if (!is_link(p) && fs::is_regular_file(p, ec)) writable(p), fs::remove(p, ec);
+  }
+  for (const auto& e : files)
+    for (fs::path d = (to / e.first).parent_path(); d != to && d.string().size() > to.string().size(); d = d.parent_path())
+      if (is_link(d) || !fs::is_directory(d, ec) || !fs::is_empty(d, ec) || !fs::remove(d, ec)) break;
 }
 bool same_place(const std::string& a, const fs::path& b) {
   std::error_code ec;
@@ -225,61 +246,89 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
   if (!owned || !owned(from)) return r.why = from + " is not the game's own copy: read where it is", r;
   if (!remembered.empty() && !same_place(remembered, f))  // the player chose another copy since: nothing behind their back
     return r.why = "the game uses " + remembered + ", not " + from + ": nothing moved", r;
+  if (is_link(t)) return r.why = to + " is a link to somewhere else: the game files stay in " + from, r;
+  // A fill stopped part way (its mark still in `to`, which was empty when it began): what it copied cleared (only the
+  // files `from` holds, by name), then the move again; anything else found there is left alone, and nothing moves.
+  if (fs::is_regular_file(t / kMoveFillMark, ec)) {
+    std::vector<std::pair<fs::path, uintmax_t>> had;
+    int skipped = 0;
+    walk_files(f, fs::path(), &had, &skipped, ec);
+    if (ec) return r.why = from + " could not be read through (" + ec.message() + "): the game files stay there", r;
+    clear_copied(t, had);
+    fs::remove(t / kMoveFillMark, ec);
+    if (!fs::is_empty(t, ec)) return r.why = to + " holds files besides a stopped move's: the game files stay in " + from, r;
+    r.why = "a stopped move into " + to + " cleared; ";
+  }
   if (fs::exists(t, ec) && !(fs::is_directory(t, ec) && fs::is_empty(t, ec)))
-    return r.why = to + " already holds files: the game files stay in " + from, r;
+    return r.why += to + " already holds files: the game files stay in " + from, r;
+  // An existing (empty) `to` is never renamed over: a Setup made it with its own rights (users-modify for all users),
+  // which a renamed folder would not have (it keeps its own), and Windows renames onto no folder. Filled by copy, the
+  // files taking `to`'s rights.
+  const bool fill = fs::is_directory(t, ec);
   fs::create_directories(t.parent_path(), ec);
-  if (fs::exists(part, ec)) {  // a stopped move's, by its mark; anything else is left alone
-    if (is_link(part) || !fs::is_regular_file(part / kMovePartMark, ec))
-      return r.why = part.string() + " is in the way: the game files stay in " + from, r;
-    remove_tree(part, ec);
-    if (ec) return r.why = "a stopped move's " + part.string() + " could not be cleared: the game files stay in " + from, r;
+  if (!fill) {
+    if (fs::exists(part, ec)) {  // a stopped move's, by its mark; anything else is left alone
+      if (is_link(part) || !fs::is_regular_file(part / kMovePartMark, ec))
+        return r.why += part.string() + " is in the way: the game files stay in " + from, r;
+      remove_tree(part, ec);
+      if (ec) return r.why += "a stopped move's " + part.string() + " could not be cleared: the game files stay in " + from, r;
+    }
+    const char* copy_check = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_COPY") : nullptr;  // checks: another disk
+    const bool force_copy = copy_check && *copy_check;
+    if (!force_copy) {
+      fs::rename(f, t, ec);
+      if (!ec) return r.moved = true, r.why += "the game files moved from " + from + " to " + to, r;
+      // Only another disk is copied across; any other refusal (a file held open, no rights) moves nothing.
+      if (!other_disk(ec, f, t)) return r.why += from + " could not be moved (" + ec.message() + "): the game files are read where they are", r;
+    }
   }
-  if (fs::is_directory(t, ec)) fs::remove(t, ec);  // empty: Windows renames onto no folder, even an empty one
-  const char* copy_check = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_COPY") : nullptr;  // checks: another disk
-  const bool force_copy = copy_check && *copy_check;
-  if (!force_copy) {
-    fs::rename(f, t, ec);
-    if (!ec) return r.moved = true, r.why = "the game files moved from " + from + " to " + to, r;
-    // Only another disk is copied across; any other refusal (a file held open, no rights) moves nothing.
-    if (!other_disk(ec)) return r.why = from + " could not be moved (" + ec.message() + "): the game files are read where they are", r;
-  }
-  // Another disk: a copy, a check, then a removal. Links inside are not copied (nor followed).
+  // A copy, a check, then a removal: into <to>.part, renamed to `to` (another disk), or into `to` itself (a fill, its
+  // mark first and last). Links inside are not copied (nor followed).
   uintmax_t need = 0;
   std::vector<std::pair<fs::path, uintmax_t>> files;
   int links = 0;
   walk_files(f, fs::path(), &files, &links, ec);
   for (const auto& e : files) need += e.second;
-  if (ec) return r.why = from + " could not be read through (" + ec.message() + "): the game files stay there", r;
+  if (ec) return r.why += from + " could not be read through (" + ec.message() + "): the game files stay there", r;
   uintmax_t free = fs::space(t.parent_path(), ec).available;
   if (const char* s = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_FREE") : nullptr; s && *s)  // checks: the room
     free = std::strtoull(s, nullptr, 10), ec.clear();
   if (ec || free < need + need / 20 + (64u << 20))
-    return r.why = "not enough room beside " + to + " for the game files (" + std::to_string(need >> 20) + " MB): read where they are, in " + from, r;
+    return r.why += "not enough room beside " + to + " for the game files (" + std::to_string(need >> 20) + " MB): read where they are, in " + from, r;
+  const fs::path dest = fill ? t : part;
   auto give_up = [&](const std::string& what) {
     std::error_code e;
-    remove_tree(part, e);
-    r.why = what + ": nothing moved, the game files stay in " + from;
+    if (fill) clear_copied(t, files), fs::remove(t / kMoveFillMark, e);
+    else remove_tree(part, e);
+    r.why += what + ": nothing moved, the game files stay in " + from;
     return r;
   };
-  fs::create_directories(part, ec);
-  if (ec || !(std::ofstream(part / kMovePartMark) << "A game's files being moved here; removed when the move is done.\n"))
-    return give_up("could not write " + part.string());
-  for (const auto& [rel, size] : files) {
-    fs::create_directories((part / rel).parent_path(), ec);
-    if (!ec) fs::copy_file(f / rel, part / rel, fs::copy_options::overwrite_existing, ec);
-    if (ec) return give_up("could not copy " + rel.string() + " (" + ec.message() + ")");
-    writable(part / rel);
-    if (fs::file_size(part / rel, ec) != size || ec) return give_up(rel.string() + " did not copy whole");
+  if (fill) {
+    if (!(std::ofstream(t / kMoveFillMark) << "A game's files being copied here; removed when the move is done.\n"))
+      return give_up("could not write in " + to);
+  } else {
+    fs::create_directories(part, ec);
+    if (ec || !(std::ofstream(part / kMovePartMark) << "A game's files being moved here; removed when the move is done.\n"))
+      return give_up("could not write " + part.string());
   }
-  fs::rename(part, t, ec);  // the mark goes with it, and only then away: a stop between is finished by the next start
+  for (const auto& [rel, size] : files) {
+    fs::create_directories((dest / rel).parent_path(), ec);
+    if (!ec) fs::copy_file(f / rel, dest / rel, fs::copy_options::overwrite_existing, ec);
+    if (ec) return give_up("could not copy " + rel.string() + " (" + ec.message() + ")");
+    writable(dest / rel);
+    if (fs::file_size(dest / rel, ec) != size || ec) return give_up(rel.string() + " did not copy whole");
+  }
+  // The copy whole: the part mark in `to` (a stop from here on is finished by the next start), then away.
+  if (fill) fs::rename(t / kMoveFillMark, t / kMovePartMark, ec);
+  else fs::rename(part, t, ec);
   if (ec) return give_up("could not put the copy in place (" + ec.message() + ")");
   fs::remove(t / kMovePartMark, ec);
   r.moved = true;
   if (is_link(f)) ec = std::make_error_code(std::errc::operation_not_permitted);  // changed since it was looked at
   else remove_tree(f, ec);
-  r.why = "the game files copied from " + from + " to " + to + " (another disk" +
-          (links ? ", " + std::to_string(links) + " links inside not copied" : std::string()) + ")" +
-          (ec ? ", but the old copy could not be removed: delete " + from + " by hand" : " and the old copy removed");
+  r.why += "the game files copied from " + from + " to " + to + (fill ? " (its folder already there" : " (another disk") +
+           (links ? ", " + std::to_string(links) + " links inside not copied" : std::string()) + ")" +
+           (ec ? ", but the old copy could not be removed: delete " + from + " by hand" : " and the old copy removed");
   return r;
 }
 

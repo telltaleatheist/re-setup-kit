@@ -920,6 +920,18 @@ moves into the family folder. The old defaults:
     next start clears; a `to` still holding it is a finished copy, completed
     then. Anything else by that name is left alone and the files are read
     where they are.
+  - An `L/install` that already exists (an all-users Setup makes it, with
+    rights for every user) is never renamed over, on any disk: a renamed
+    folder keeps the user folder's rights, and Windows renames onto no
+    folder. It is filled by copy, the files taking its rights:
+    `rekit-move-fill.txt` is written first, turned into
+    `rekit-move-part.txt` when the copy checks, and the old copy is removed
+    after that. A fill stopped part way is cleared on the next start (only
+    the files the old copy holds, by name), then made again; anything else
+    found in that folder is left alone and nothing moves (2026-11-29).
+  - On Windows, a folder renamed to another volume is refused as "access
+    denied", not as "another disk": a refused rename whose two volumes
+    differ is copied too.
 
 ### A player's own copy is read where it is
 

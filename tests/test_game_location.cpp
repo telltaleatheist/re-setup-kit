@@ -285,11 +285,45 @@ TEST(move_user_install_moves_once) {
   fill(from), put(to / "other.txt", "someone's");
   m = rekit::move_user_install(from.string(), to.string(), owned, "");
   EXPECT(!m.moved && whole(from) && read(to / "other.txt") == "someone's");
-  // An empty L/install (an all-users Setup makes one): moved into.
+  // An empty L/install (an all-users Setup makes one, with its own rights): filled by copy, never renamed over, so the
+  // folder keeps its rights (its permissions stand in here) and no mark is left.
   from = base / "d" / "user" / "install", to = base / "d" / "L" / "install";
   fill(from), fs::create_directories(to);
+  const fs::perms setup_rights = fs::perms::owner_all | fs::perms::group_all;
+  fs::permissions(to, setup_rights);
+  fs::permissions(from, fs::perms::owner_all);
   m = rekit::move_user_install(from.string(), to.string(), owned, "");
-  EXPECT(m.moved && whole(to) && !fs::exists(from));
+  std::printf("  fill: %s\n", m.why.c_str());
+  EXPECT(m.moved && whole(to) && !fs::exists(from) && m.why.find("its folder already there") != std::string::npos &&
+         !fs::exists(to / rekit::kMoveFillMark) && !fs::exists(to / rekit::kMovePartMark) && !fs::exists(to.string() + ".part"));
+#if !defined(_WIN32)
+  EXPECT((fs::status(to).permissions() & fs::perms::all) == setup_rights);
+#endif
+  // A fill stopped part way: what it copied cleared, the fill made again.
+  from = base / "d2" / "user" / "install", to = base / "d2" / "L" / "install";
+  fill(from), put(to / rekit::kMoveFillMark, "x"), put(to / "zbd" / "c1" / "gamez.zbd", "half");
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  std::printf("  refill: %s\n", m.why.c_str());
+  EXPECT(m.moved && whole(to) && !fs::exists(from) && !fs::exists(to / rekit::kMoveFillMark) &&
+         m.why.find("stopped move") != std::string::npos);
+  // A stopped fill with something else in the folder: only the fill's files cleared, the rest kept, nothing moved.
+  from = base / "d3" / "user" / "install", to = base / "d3" / "L" / "install";
+  fill(from), put(to / rekit::kMoveFillMark, "x"), put(to / "Mech3.exe", "half"), put(to / "other.txt", "someone's");
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  EXPECT(!m.moved && whole(from) && read(to / "other.txt") == "someone's" && !fs::exists(to / "Mech3.exe") &&
+         m.why.find("besides a stopped move's") != std::string::npos);
+  // A fill short of room: nothing copied, the folder left as it was (empty).
+  env.set("REKIT_MOVE_FREE", "1000");
+  from = base / "d4" / "user" / "install", to = base / "d4" / "L" / "install";
+  fill(from), fs::create_directories(to);
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  EXPECT(!m.moved && whole(from) && fs::is_directory(to) && fs::is_empty(to) && m.why.find("not enough room") != std::string::npos);
+  env.set("REKIT_MOVE_FREE", "");
+  // A fill stopped once whole (the part mark in `to`): finished by the next start.
+  from = base / "d5" / "user" / "install", to = base / "d5" / "L" / "install";
+  fill(from), fill(to), put(to / rekit::kMovePartMark, "x");
+  m = rekit::move_user_install(from.string(), to.string(), owned, "");
+  EXPECT(m.moved && whole(to) && !fs::exists(from) && !fs::exists(to / rekit::kMovePartMark));
   // Another disk: copied, checked, the old copy removed, no .part left.
   env.set("REKIT_MOVE_COPY", "1");
   from = base / "e" / "user" / "install", to = base / "e" / "L" / "install";

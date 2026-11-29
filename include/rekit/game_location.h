@@ -42,7 +42,10 @@ bool move_mac_app_into(const std::string& app, const std::string& folder, const 
 // The original's files a game copied into its user folder's install/ before it had a folder L (every copy so far),
 // moved once into `to`, L/install (DESIGN.md, Existing installs). Only when `from` is the game's own (`owned(from)`:
 // its mark or its manifest; never a player's copy read in place), it is the copy in use (`remembered`, the path the
-// game's own record names, names `from`, or is ""), and `to` is missing or an empty folder. On the same disk it is a
+// game's own record names, names `from`, or is ""), and `to` is missing or an empty folder. An existing `to` (a Setup
+// made it, with its own rights) is never renamed over: it is filled by copy, its mark (kMoveFillMark) written first and
+// turned into kMovePartMark when the copy is whole, then `from` removed; a fill stopped part way is cleared (only the
+// files `from` holds) and made again. A missing `to` on the same disk is a
 // rename; any other refusal of the rename than another disk (a file held open, no rights) moves nothing. Across disks,
 // when `to`'s disk has room: a copy into <to>.part (each file's size checked, made writable: a CD's read-only files),
 // renamed to `to`, its mark (kMovePartMark) removed, then `from` removed; never half moved (short of room, or any step
@@ -50,6 +53,7 @@ bool move_mac_app_into(const std::string& app, const std::string& folder, const 
 // holding the mark is a finished copy, the move completed. Links are never followed. The caller then repoints its own
 // record (mw3.cfg's install=, a setup record) and marks L (mark_game_folder) if it is not yet.
 inline constexpr const char* kMovePartMark = "rekit-move-part.txt";
+inline constexpr const char* kMoveFillMark = "rekit-move-fill.txt";
 struct InstallMove {
   bool moved = false;  // the files are at `to` now
   std::string why;     // what was done or why not, for the log
