@@ -118,7 +118,7 @@ restricted-token normal-user run), with the same expected results:
 
 | Fixture | Expected |
 |---|---|
-| record + mark, every sum matches | folder gone |
+| record + `unins000.*`, every sum matches | folder gone |
 | one file changed | it stays, said; the rest gone |
 | a save, a cfg, a mods folder added | they stay, said |
 | the player's saves or cfg in the old folder (a release that kept them beside the program) | the carry-over takes them first where the game has one; else they stay, said |
