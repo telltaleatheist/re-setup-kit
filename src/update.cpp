@@ -444,6 +444,7 @@ UpdatePrefs read_update_prefs(const std::string& user_folder) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line == "ask_at_start=0") p.ask_at_start = false;
     else if (line.rfind("last_check=", 0) == 0) p.last_check = std::strtoll(line.c_str() + 11, nullptr, 10);
+    else if (line.rfind("last_version=", 0) == 0) p.last_version = line.substr(13);
   }
   return p;
 }
@@ -456,6 +457,7 @@ bool write_update_prefs(const std::string& user_folder, const UpdatePrefs& p) {
     std::ofstream f(part, std::ios::binary | std::ios::trunc);
     f << "# Update choices (re-setup-kit): the start-up check, and when it last asked.\nask_at_start=" << (p.ask_at_start ? 1 : 0)
       << "\nlast_check=" << p.last_check << "\n";
+    if (!p.last_version.empty()) f << "last_version=" << p.last_version << "\n";
     if (!f) return false;
   }
   fs::rename(part, path, ec);
@@ -477,10 +479,39 @@ std::string query_part(const std::string& s) {
 
 bool github_home(const std::string& key) { return key == "gh" || key == "github"; }
 
+std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
+                      const std::string& to, const std::string& agent, const std::string& via, const std::string& src) {
+  // An install's from= is empty (nothing was there before); any other empty value is "unknown", as ever.
+  return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=" + query_part(kind) + "&game=" + query_part(game) +
+         "&from=" + (kind == "install" ? std::string() : query_part(from)) + "&to=" + query_part(to) + "&launcher=" + query_part(agent) +
+         "&via=" + query_part(via) + "&src=" + query_part(src);
+}
+
 std::string update_count_url(const std::string& base, const std::string& game, const std::string& from, const std::string& to,
                              bool github, const std::string& agent) {
-  return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=update&game=" + query_part(game) + "&from=" +
-         query_part(from) + "&to=" + query_part(to) + "&launcher=" + query_part(agent) + "&src=" + (github ? "github" : "mirror");
+  return count_url(base, "update", game, from, to, agent, agent == "game" ? "game" : "launcher", github ? "github" : "mirror");
+}
+
+StartCount start_count(const std::string& last, const std::string& version, bool first_setup, const std::string& launchers_tag) {
+  if (version.empty()) return StartCount::kNone;
+  if (last.empty()) return first_setup && launchers_tag.empty() ? StartCount::kInstall : StartCount::kNone;
+  if (compare_versions(last, version) >= 0) return StartCount::kNone;
+  return !launchers_tag.empty() && compare_versions(version_number(launchers_tag), version) == 0 ? StartCount::kNone : StartCount::kHand;
+}
+
+bool note_first_setup(const std::string& user_folder) {
+  if (user_folder.empty()) return false;
+  std::error_code ec;
+  fs::create_directories(user_folder, ec);
+  std::ofstream f(fs::path(user_folder) / kFirstSetupName, std::ios::binary | std::ios::trunc);
+  f << "# A fresh setup ended ready: the next start counts it once as an install (re-setup-kit, docs/counts.md)\n";
+  return static_cast<bool>(f);
+}
+
+bool take_first_setup(const std::string& user_folder) {
+  if (user_folder.empty()) return false;
+  std::error_code ec;
+  return fs::remove(fs::path(user_folder) / kFirstSetupName, ec);
 }
 
 bool unpack_release(const std::string& archive, const std::string& to, std::string* error) {

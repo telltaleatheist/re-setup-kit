@@ -189,8 +189,9 @@ Each game program answers:
     `update_failed` reads, read only: the next start logs and removes it, and
     `--update` clears a stale one first. A status without `update_failed`
     says nothing (unknown, never failed); an older launcher ignores both keys.
-  - Counted once, by the game's next start, with `launcher=launcher` (the
-    note's `agent`); the launcher sends no count of its own.
+  - Counted once, by the game's next start, with `launcher=launcher` and
+    `via=launcher` (the note's `agent`); the launcher sends no count of its
+    own (`docs/counts.md`).
 
 Settings stay each game's own (its write folder and config); the kit reads
 and writes only through the recipe's callbacks.
@@ -688,7 +689,10 @@ for a folder install the path that marks the folder as the game's.
   `SDL_EVENT_QUIT`).
 - **The count.** The next start takes the update note and, when it is
   the version the update installed, sends the catalog's `counts` address
-  with `kind=update` and `launcher=game`, as the launcher sends its own.
+  with `kind=update`, `launcher=game` and `via=game`, as the launcher
+  sends its own. The same start also counts a fresh setup's install and
+  an update put in place by hand, once each, behind the player's switch
+  (`docs/counts.md`).
 - **An update that did not finish.** When the next start is still the
   older version (a declined Windows prompt), nothing is counted, the
   start-up check runs whatever the day and the checkbox say, and the

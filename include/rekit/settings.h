@@ -28,7 +28,7 @@ struct KitSettings {
   int releases_seconds = 20;            // 5 to 120: time allowed for a game's releases list
   int releases_count = 20;              // 10 to 40: releases asked for in that list
   int sums_seconds = 20;                // 10 to 300: time allowed for SHA256SUMS, and again for its signature
-  int count_seconds = 10;               // 3 to 60: time allowed for the update count
+  int count_seconds = 3;                // 3 to 60: time allowed for each count (docs/counts.md; 10 until 2026-11-30)
   int download_connect_seconds = 20;    // 5 to 120
   int download_slow_bytes_per_second = 1024;  // 1 to 65536: a download slower than this...
   int download_slow_seconds = 60;       // 15 to 600: ...for this long is given up

@@ -120,7 +120,7 @@ TEST(update_sdl_install_appimage_and_count) {
   UpdateSource after = w.src;
   after.recipe.tag = "v1.4.0";
   EXPECT(rekit::sdl::report_finished_update(after, user.string(), nullptr, &fin).empty() && fin == "1.2.0 to 1.4.0 (mirror)");
-  EXPECT(read(args).find("https://counts.example/count?kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=game&src=mirror\n") != std::string::npos);
+  EXPECT(read(args).find("https://counts.example/count?kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=game&via=game&src=mirror\n") != std::string::npos);
   rekit::sdl::report_finished_update(after, user.string());  // once
   EXPECT(read(args).find("kind=update") == read(args).rfind("kind=update"));
   // Nothing changes for a development build or an unknown install.
@@ -473,7 +473,7 @@ TEST(update_serve_installs_the_asked_tag_only) {
   UpdateSource after = w.src;
   after.recipe.tag = "v1.4.0";
   rekit::sdl::report_finished_update(after, user.string());
-  EXPECT(read(args).find("kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=launcher&src=mirror") != std::string::npos);
+  EXPECT(read(args).find("kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=launcher&via=launcher&src=mirror") != std::string::npos);
 #endif
 }
 

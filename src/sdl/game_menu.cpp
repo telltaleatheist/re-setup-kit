@@ -886,11 +886,18 @@ struct GameMenu::Impl {
       shown_permille = pm, dirty = open;
     }
   }
-  void press_update(int id) {
+  // The player's choice into the file as it is now: the start's check writes its time and the version (last_version) on
+  // its own thread after the menu read the file, and neither is the menu's to put back (2026-11-30, the counts).
+  void save_ask_at_start() {
+    UpdatePrefs now = read_update_prefs(h.user_folder);
+    now.ask_at_start = prefs.ask_at_start;
+    write_update_prefs(h.user_folder, now);
+  }
+    void press_update(int id) {
     switch (id) {
       case kUpdBox:
         prefs.ask_at_start = !prefs.ask_at_start, dirty = true;
-        write_update_prefs(h.user_folder, prefs);
+        save_ask_at_start();
         log(std::string("menu: check at start: ") + (prefs.ask_at_start ? "on" : "off"));
         return;
       case kUpdCheckNow: return start_work(kChecking);
@@ -915,7 +922,7 @@ struct GameMenu::Impl {
       case kPromptNever:
         log("menu: the update prompt: DON'T ASK AGAIN");
         prefs.ask_at_start = false;
-        write_update_prefs(h.user_folder, prefs);
+        save_ask_at_start();
         prompt = false;
         return hide();
       default: return;

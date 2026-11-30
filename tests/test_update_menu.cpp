@@ -243,8 +243,12 @@ TEST(update_menu_update_now) {
   tap(m, SDLK_DOWN, SDL_SCANCODE_DOWN);
   host.shot(m, "page");
   tap(m, SDLK_RIGHT, SDL_SCANCODE_RIGHT);  // into the page: the checkbox first
+  // The start's check recorded its time and this version after the menu read the file: the box keeps both.
+  const rekit::UpdatePrefs checked = rekit::read_update_prefs(user.string());
+  EXPECT(checked.last_version == "1.2.0" && checked.last_check > 0);
   enter(m);
   EXPECT(!rekit::read_update_prefs(user.string()).ask_at_start && host.logged("check at start: off"));
+  EXPECT(rekit::read_update_prefs(user.string()).last_version == "1.2.0" && rekit::read_update_prefs(user.string()).last_check == checked.last_check);
   enter(m);
   EXPECT(rekit::read_update_prefs(user.string()).ask_at_start);
   m.hide();

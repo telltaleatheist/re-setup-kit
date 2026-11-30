@@ -518,10 +518,30 @@ std::string update_failed_words(const UpdateSource& src, std::string* detail) {
   return said.empty() ? std::string() : update_failed_words_for(said);
 }
 
+namespace {
+// One count sent (docs/counts.md): its answer ignored, never retried, capped at count_seconds (3 s), `go_on` false stops
+// it. The request goes through the kit's update folder (curl writes the answer there; removed after).
+void send_count(const UpdateSource& src, const std::string& url, const std::function<bool()>& go_on) {
+  std::string error;
+  const std::string dir = update_dir(src.temp, src.recipe.key, &error);
+  if (dir.empty()) return;
+  const fs::path got = fs::path(dir) / "count.txt";
+  bool cancelled = false;
+  if (!fetch_url(url, got.string(), 0, kit_settings().count_seconds, src.allow_file, [&](double) { return !go_on || go_on(); }, &error,
+                 &cancelled, true))
+    std::printf("rekit: count: not sent (%s)\n", error.c_str());
+  std::error_code ec;
+  fs::remove(got, ec);
+}
+bool counts_allowed(const UpdateSource& src) { return !src.counts_on || src.counts_on(); }
+}  // namespace
+
 std::string report_finished_update(const UpdateSource& src, const std::string& user_folder, const std::function<bool()>& go_on,
-                                   std::string* finished) {
+                                   std::string* finished, bool* noted) {
+  if (noted) *noted = false;
   UpdateNote n;
   if (!take_update_note(user_folder, &n)) return {};
+  if (noted) *noted = true;
   const int got_there = compare_versions(n.to, version_number(src.recipe.tag));
   if (got_there > 0) {  // still the older program: the update did not finish (not counted); the helper's reason, logged
     append_update_log(user_folder, "did not finish: " + n.from + " to " + n.to + " (this is " + version_number(src.recipe.tag) + ")");
@@ -542,17 +562,37 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
     if (finished) *finished = fin;
   }
   if (got_there != 0 || n.counts.empty() || kit_test_mode()) return {};
-  std::string error;
-  const std::string dir = update_dir(src.temp, src.recipe.key, &error);
-  if (dir.empty()) return {};
-  const fs::path got = fs::path(dir) / "count.txt";
-  bool cancelled = false;
-  fetch_url(update_count_url(n.counts, src.recipe.key, n.from, n.to, n.github, n.agent.empty() ? kCountAgent : n.agent.c_str()), got.string(), 0,
-            kit_settings().count_seconds, src.allow_file,
-            [&](double) { return !go_on || go_on(); }, &error, &cancelled, true);
-  std::error_code ec;
-  fs::remove(got, ec);
+  if (!counts_allowed(src)) {
+    std::printf("rekit: count: the update %s to %s not sent (the counts are off)\n", n.from.c_str(), n.to.c_str());
+    return {};
+  }
+  send_count(src, update_count_url(n.counts, src.recipe.key, n.from, n.to, n.github, n.agent.empty() ? kCountAgent : n.agent.c_str()), go_on);
   return {};
+}
+
+StartCount count_start(const UpdateSource& src, const std::string& user_folder, const std::string& catalog_counts, bool noted,
+                       const std::function<bool()>& go_on) {
+  if (user_folder.empty()) return StartCount::kNone;
+  const std::string version = version_number(src.recipe.tag);
+  UpdatePrefs prefs = read_update_prefs(user_folder);
+  const std::string last = prefs.last_version;
+  const bool first_setup = take_first_setup(user_folder);  // taken whatever comes of it: one fresh setup, one look
+  const std::string self = self_path();
+  const StartCount c = noted ? StartCount::kNone : start_count(last, version, first_setup, self.empty() ? std::string() : launchers_tag(self));
+  if (last != version && !version.empty()) {  // recorded before the count: a stopped or slow send never counts twice
+    prefs.last_version = version;
+    write_update_prefs(user_folder, prefs);
+  }
+  if (c == StartCount::kNone) return c;
+  const std::string base = !catalog_counts.empty() ? catalog_counts : src.counts_url;
+  const char* what = c == StartCount::kInstall ? "the install" : "the update by hand";
+  if (base.empty()) return std::printf("rekit: count: %s not sent (no counts address)\n", what), c;
+  if (!counts_allowed(src)) return std::printf("rekit: count: %s not sent (the counts are off)\n", what), c;
+  if (kit_test_mode()) return c;
+  send_count(src, c == StartCount::kInstall ? count_url(base, "install", src.recipe.key, "", version, kCountAgent, "game", "none")
+                                            : count_url(base, "update", src.recipe.key, last, version, kCountAgent, "hand", "none"),
+             go_on);
+  return c;
 }
 
 struct StartUpdateCheck::State {
@@ -582,7 +622,8 @@ StartUpdateCheck::StartUpdateCheck(UpdateSource src, std::string user_folder) : 
   std::shared_ptr<State> s = state_;
   s->thread = std::thread([s, src = std::move(src), user_folder = std::move(user_folder)]() {
     std::string finished;
-    std::string unfinished = report_finished_update(src, user_folder, [s]() { return !s->stop.load(); }, &finished);
+    bool noted = false;
+    std::string unfinished = report_finished_update(src, user_folder, [s]() { return !s->stop.load(); }, &finished, &noted);
     {
       std::lock_guard<std::mutex> lock(s->m);
       s->unfinished = unfinished, s->finished = finished;
@@ -597,6 +638,15 @@ StartUpdateCheck::StartUpdateCheck(UpdateSource src, std::string user_folder) : 
       UpdateCheck c = check_update(src, &counts, [s]() { return !s->stop.load(); });
       std::lock_guard<std::mutex> lock(s->m);
       s->check = std::move(c), s->counts = std::move(counts);
+    }
+    // An install or a hand update (docs/counts.md): the catalog's address when the check read one, else the game's.
+    if (!s->stop) {
+      std::string catalog_counts;
+      {
+        std::lock_guard<std::mutex> lock(s->m);
+        catalog_counts = s->counts;
+      }
+      count_start(src, user_folder, catalog_counts, noted, [s]() { return !s->stop.load(); });
     }
     s->done = true;
   });

@@ -34,6 +34,7 @@
 #include "rekit/sdl/setup_screen.h"
 #include "rekit/sdl/setup_original.h"
 #include "rekit/settings.h"
+#include "rekit/update.h"
 #include "test_keys.h"
 
 namespace fs = std::filesystem;
@@ -217,6 +218,33 @@ TEST(setup_screen_offers_a_find_and_installs) {
   EXPECT(run.has("work: LOOKING AT YOUR GAME") && run.has("screen confirm: demo-copy, INSTALL, CHANGE FOLDER, BACK"));
   EXPECT(run.has("game files into " + o.default_out) && run.has("work: INSTALLING DEMO GAME") && run.pickers == 0);
   EXPECT(recorded_clean(o.default_out));
+}
+
+// A fresh setup (no files in use) that ends ready notes the install for the next start's count (docs/counts.md);
+// choosing again (files in use) and a setup that ends without files note nothing.
+TEST(setup_screen_notes_a_fresh_setup) {
+  std::error_code ec;
+  {
+    Env env;
+    env.set("REKIT_SETUP_GO", "1");
+    env.set("REKIT_SETUP_FRAMES", "50");
+    Run run;
+    SetupOptions o = options(run, tmp("u-count"));
+    fs::remove_all(o.user_folder, ec);
+    o.look_first = a_copy("demo-copy-count");
+    EXPECT(go(run, demo(run), Theme{}, o).exit == rekit::kSetupReady && fs::exists(fs::path(o.user_folder) / rekit::kFirstSetupName, ec));
+    Run again;
+    SetupOptions a = options(again, tmp("u-count-again"));
+    fs::remove_all(a.user_folder, ec);
+    a.look_first = a_copy("demo-copy-count"), a.in_use = tmp("u-count-before");
+    EXPECT(go(again, demo(again), Theme{}, a).exit == rekit::kSetupReady && !fs::exists(fs::path(a.user_folder) / rekit::kFirstSetupName, ec));
+  }
+  Env env;
+  env.set("REKIT_SETUP_FRAMES", "2");
+  Run none;
+  SetupOptions n = options(none, tmp("u-count-none"));
+  fs::remove_all(n.user_folder, ec);
+  EXPECT(go(none, demo(none), Theme{}, n).exit == rekit::kSetupCancelled && !fs::exists(fs::path(n.user_folder) / rekit::kFirstSetupName, ec));
 }
 
 TEST(setup_screen_change_folder_makes_the_game_folder) {

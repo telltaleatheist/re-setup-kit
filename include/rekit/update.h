@@ -141,6 +141,9 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
 struct UpdatePrefs {
   bool ask_at_start = true;  // "Check for updates when <game> starts" (DON'T ASK AGAIN unticks it)
   int64_t last_check = 0;    // seconds since 1970, the last start-up check's
+  // The version the last start ran ("1.8.5"; "" before the counts, 2026-11-30): a newer one with no update note is an
+  // update made by hand (start_count). Written by every start's check.
+  std::string last_version;
 };
 constexpr const char* kUpdatePrefsName = "rekit-updates.txt";
 UpdatePrefs read_update_prefs(const std::string& user_folder);
@@ -148,9 +151,34 @@ bool write_update_prefs(const std::string& user_folder, const UpdatePrefs& prefs
 // A start-up check is due: asked for, and none in the last day (a clock set back counts as due).
 bool start_check_due(const UpdatePrefs& prefs, int64_t now);
 
-// The count of a finished update (mw3-re docs/launcher.md, Update counts), as the launcher sends it: `base` the
-// catalog's "counts"; kind=update; the versions as players read them; src "github" or "mirror" (where the file came
-// from); `agent` the launcher= value (the launcher sends its version; a game sends "game").
+// The counts (docs/counts.md): one request to the counts address for each install and update, sent by whoever did the
+// work, never in the work's path. `kind` install|update|self; `game` the catalog key; the versions as players read
+// them (`from` "" for an install); `agent` the launcher= value (the launcher's version, "launcher" for a --update it
+// asked for, "game"); `via` launcher|game|hand (who did it); `src` github|mirror (where the file came from) or none
+// (nothing downloaded by the sender). Each value is cut to the site's [A-Za-z0-9._-]{1,40}.
+std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
+                      const std::string& to, const std::string& agent, const std::string& via, const std::string& src);
+
+// What a start counts besides an update note (docs/counts.md), from the version the last start ran (`last`, "" none),
+// this program's `version`, whether a fresh setup of this user folder ended ready since (take_first_setup), and the
+// launcher's mark over this copy (`launchers_tag`: rebuild-game.txt's tag, "" when the launcher did not install it):
+// - kInstall: no earlier start recorded and a fresh setup ended ready, in a copy the launcher did not install (the
+//   launcher counted its own install);
+// - kHand: an earlier start ran an older version, and the launcher's mark does not name this one (it would have
+//   counted its own update);
+// - kNone: else (the first start after the counts came, with nothing set up fresh; the same version; an older one).
+enum class StartCount { kNone, kInstall, kHand };
+StartCount start_count(const std::string& last, const std::string& version, bool first_setup, const std::string& launchers_tag);
+
+// A fresh setup (no files in use before it) ended ready in `user_folder`: noted for the next start check, which counts
+// it as an install once (start_count). The kit's own setups note it (run_setup, serve_setup); a game with a setup
+// screen of its own calls this when that one ends ready. Taken: read and removed, so never twice.
+constexpr const char* kFirstSetupName = "rekit-first-setup.txt";
+bool note_first_setup(const std::string& user_folder);
+bool take_first_setup(const std::string& user_folder);
+
+// The count of a finished update, as the launcher sends it: count_url with kind=update, via launcher when `agent` is
+// "launcher" (a --update it asked for) or the launcher's version, else game.
 // A catalog home that is GitHub: keyed "gh" (the live catalog) or "github" (2026-11-28: the kit looked only for
 // "github", so every real update counted as the mirror's). The count's src and the update log follow it.
 bool github_home(const std::string& key);

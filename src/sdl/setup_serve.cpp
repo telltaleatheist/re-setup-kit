@@ -16,6 +16,7 @@
 #endif
 
 #include "rekit/status.h"
+#include "rekit/update.h"
 #include "serve_cancel.h"
 #include "setup_ops.h"
 
@@ -47,6 +48,14 @@ bool serves_setup(const std::vector<std::string>& args) {
 }
 
 int served_setup(const Game& game) { return game.source_files.empty() ? rekit::kServedSetup : rekit::kServedShared; }
+
+namespace {
+// A fresh setup (no files in use) that ends with the game's files: the next start counts the install once
+// (docs/counts.md). A look that finds a copy to install later names no files yet.
+void noted_fresh(const SetupOptions& o, const SetupResult& r) {
+  if (r.exit == kSetupReady && !r.install_dir.empty() && o.in_use.empty()) note_first_setup(o.user_folder);
+}
+}  // namespace
 
 SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<std::string>& args) {
   SetupResult result;
@@ -112,6 +121,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
     m.summary = r.ok || r.cancelled || !r.summary.empty() ? r.summary : "no other game holds these original files";
     result.exit = r.ok ? kSetupReady : r.cancelled ? kSetupCancelled : kSetupFailed;
     if (result.exit == kSetupFailed) result.error = m.summary;
+    noted_fresh(o, result);
     return send(m), result;
   }
   if (ask == "--add" || ask == "--first-run") {
@@ -148,6 +158,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
   m.ok = r.ok, m.cancelled = r.cancelled, m.summary = r.summary;
   result.exit = r.ok ? kSetupReady : r.cancelled ? kSetupCancelled : kSetupFailed;
   if (result.exit == kSetupFailed) result.error = r.summary;
+  noted_fresh(o, result);
   return send(m), result;
 }
 

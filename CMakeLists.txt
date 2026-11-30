@@ -117,8 +117,11 @@ if(PROJECT_IS_TOP_LEVEL)
   target_link_libraries(rekit_tests PRIVATE rekit rekit_test_build)
   target_compile_definitions(rekit_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
   if(TARGET rekit_sdl)
-    target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp)
+    target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp tests/test_counts.cpp)
     target_link_libraries(rekit_tests PRIVATE rekit_sdl)
+    if(WIN32)
+      target_link_libraries(rekit_tests PRIVATE ws2_32)  # test_counts.cpp's stand-in server (count_server.h)
+    endif()
   endif()
   # On Windows the DLLs it links (SDL3.dll) copied beside rekit_tests.exe, so it starts from its own folder with no
   # PATH set up first. None to copy (a static SDL, no SDL layer): nothing is run.

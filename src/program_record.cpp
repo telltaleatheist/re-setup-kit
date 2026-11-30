@@ -67,14 +67,24 @@ std::string self_path() {
 #endif
 }
 
-bool launchers_own(const std::string& program) {
+namespace {
+// The launcher's mark in a folder above `program`, "" when none.
+fs::path installed_mark(const std::string& program) {
   std::error_code ec;
   fs::path at = fs::weakly_canonical(program, ec);
   for (int up = 0; up < 8 && at.has_parent_path() && at != at.parent_path(); ++up) {
     at = at.parent_path();  // the package's own layout inside the game's folder: <x>.app/Contents/MacOS, squashfs-root/usr/bin
-    if (fs::is_regular_file(at / kInstalledMark, ec)) return true;
+    if (fs::is_regular_file(at / kInstalledMark, ec)) return at / kInstalledMark;
   }
-  return false;
+  return {};
+}
+}  // namespace
+
+bool launchers_own(const std::string& program) { return !installed_mark(program).empty(); }
+
+std::string launchers_tag(const std::string& program) {
+  const fs::path mark = installed_mark(program);
+  return mark.empty() ? std::string() : value(read_text(mark), "tag");
 }
 
 bool record_program(const std::string& user_folder, const std::string& key, const std::string& version) {

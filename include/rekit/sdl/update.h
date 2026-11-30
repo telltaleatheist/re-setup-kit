@@ -43,6 +43,11 @@ struct UpdateSource {
   // The update count's launcher= this update's note carries ("": kCountAgent, the game's own UPDATE NOW; --update
   // sets kCountAgentLauncher: the launcher asked for it and sends no count of its own).
   std::string count_agent;
+  // The counts (docs/counts.md), optional. `counts_url`: where an install or a hand update is counted when the start's
+  // check read no catalog naming "counts" (the catalog's wins); "": only the catalog's. `counts_on`: the player's
+  // switch, from the game's own settings; false sends no count of any kind (installs, updates). Null: on.
+  std::string counts_url;
+  std::function<bool()> counts_on;
   // --- For checks.
   std::string temp;          // the downloads' folder's parent; "": the system's temp folder
   bool allow_file = false;   // file:/// catalogs, homes and files
@@ -114,11 +119,21 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
 std::string disk_image_app(const std::string& mount, std::string* why);
 
 // A start: the update note an earlier UPDATE NOW left, taken, and its count sent when this program is the version it
-// installed (blocking, capped at 10 s, `go_on` false stops it; nothing in a test run). Returns the version that update
-// meant to reach when this program is still older (the update did not finish: a declined Windows prompt), else "".
-// `finished`: "1.2.0 to 1.4.0 (github)" when this program is the version it installed, else "".
+// installed and src.counts_on allows (blocking, capped at count_seconds, `go_on` false stops it; nothing in a test
+// run). Returns the version that update meant to reach when this program is still older (the update did not finish: a
+// declined Windows prompt), else "". `finished`: "1.2.0 to 1.4.0 (github)" when this program is the version it
+// installed, else "". `noted`: a note was there (this start's version change is that update's, not a hand update).
 std::string report_finished_update(const UpdateSource& src, const std::string& user_folder,
-                                   const std::function<bool()>& go_on = nullptr, std::string* finished = nullptr);
+                                   const std::function<bool()>& go_on = nullptr, std::string* finished = nullptr,
+                                   bool* noted = nullptr);
+
+// A start's other count (docs/counts.md, start_count): an install (a fresh setup ended ready) or an update made by
+// hand, sent to `catalog_counts` (the start's check's, "" none) or else src.counts_url, when src.counts_on allows;
+// then this version recorded as the last start's (UpdatePrefs::last_version). `noted`: report_finished_update took an
+// update note (then only the record). Blocking, as report_finished_update; nothing sent in a test run (RE_KIT_TEST).
+// Returns what this start counts (sent or not: the switch, no address).
+StartCount count_start(const UpdateSource& src, const std::string& user_folder, const std::string& catalog_counts, bool noted,
+                       const std::function<bool()>& go_on = nullptr);
 
 // An update handed to a Setup or a helper that did not finish (its failure file, kUpdateFailedName, in the kit's update
 // folder), in a player's words: "" while there is none. Read only: the next start logs and removes it

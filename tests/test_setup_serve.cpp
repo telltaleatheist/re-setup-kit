@@ -29,6 +29,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/sdl/setup_serve.h"
 #include "rekit/status.h"
+#include "rekit/update.h"
 #include "../src/sdl/setup_ops.h"
 
 namespace fs = std::filesystem;
@@ -77,10 +78,10 @@ struct Served {
   int other = 0;  // lines that are not messages
 };
 // serve_setup with stdout in a file, its lines parsed.
-Served ask(const Game& g, const std::vector<std::string>& args, const std::string& user = tmp("user")) {
+Served ask(const Game& g, const std::vector<std::string>& args, const std::string& user = tmp("user"), const std::string& in_use = "") {
   Served s;
   SetupOptions o;
-  o.user_folder = user, o.default_out = (fs::path(user) / "install").string();
+  o.user_folder = user, o.default_out = (fs::path(user) / "install").string(), o.in_use = in_use;
   const std::string file = tmp("out.txt");
   fs::create_directories(fs::path(file).parent_path());
   std::fflush(stdout);
@@ -193,6 +194,24 @@ TEST(setup_is_served_without_a_screen) {
 // A player's own copy read where it is (Game::in_place, DESIGN.md, A player's own copy is read where it is): --look
 // says so with the folder it is read from, --install uses it there (nothing copied or claimed), the same rule; a disc's
 // copy (here a folder the game's rule calls one), a pick of a folder to copy into and a download's find are copied.
+// A fresh setup (no files in use) that ends with the game's files notes the install for the next start's count
+// (docs/counts.md); a look that names no files yet, a failed install and choosing again (files in use) note nothing.
+TEST(setup_served_notes_a_fresh_setup) {
+  std::error_code ec;
+  fs::remove_all(tmp(""), ec);
+  int installs = 0;
+  const Game g = demo(&installs);
+  put(fs::path(tmp("copy")) / "demo.dat", "DEMO v2");
+  put(fs::path(tmp("copy")) / "DEMO.EXE", "x");
+  put(fs::path(tmp("other")) / "demo.dat", "NOPE");
+  const fs::path note = fs::path(tmp("user")) / rekit::kFirstSetupName;
+  EXPECT(ask(g, {"--look", (fs::path(tmp("copy")) / "DEMO.EXE").string()}).r.exit == rekit::kSetupReady && !fs::exists(note, ec));
+  EXPECT(ask(g, {"--install", tmp("other")}).r.exit == rekit::kSetupFailed && !fs::exists(note, ec));
+  EXPECT(ask(g, {"--install", tmp("copy")}).r.exit == rekit::kSetupReady && fs::exists(note, ec));
+  const fs::path again = fs::path(tmp("user2")) / rekit::kFirstSetupName;
+  EXPECT(ask(g, {"--install", tmp("copy")}, tmp("user2"), tmp("before")).r.exit == rekit::kSetupReady && !fs::exists(again, ec) && installs == 2);
+}
+
 TEST(setup_served_reads_a_players_copy_in_place) {
   std::error_code ec;
   fs::remove_all(tmp(""), ec);

@@ -19,6 +19,7 @@
 #include "rekit/sdl/child.h"
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_original.h"
+#include "rekit/update.h"
 #include "setup_ops.h"
 #include "setup_text.h"
 
@@ -1663,6 +1664,8 @@ SetupResult run_setup(const Game& game, const Theme& theme, const SetupOptions& 
     r = s.run();
   }
   SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  // A fresh setup ended ready: the next start counts the install once (docs/counts.md).
+  if (r.exit == kSetupReady && !r.install_dir.empty() && options.in_use.empty()) note_first_setup(options.user_folder);
   return r;
 }
 

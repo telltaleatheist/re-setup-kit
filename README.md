@@ -17,6 +17,12 @@ Used by the BattleTech family's games:
 [inception-re](https://github.com/telltaleatheist/inception-re). How it is
 built: [DESIGN.md](DESIGN.md).
 
+Counts: a game that turns them on sends one request when it is installed or
+updated, holding only the game, the old and new version numbers, who did it
+(the game, the launcher, or by hand) and where the package came from. No
+name, account, machine id or path. The player can turn it off in the game's
+settings. What is sent and when: [docs/counts.md](docs/counts.md).
+
 MIT licensed. The third-party code it carries, and the notices a game
 ships with it: [THIRD-PARTY.md](THIRD-PARTY.md).
 

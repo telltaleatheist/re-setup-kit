@@ -34,3 +34,20 @@ TEST(program_record_written_read_and_not_for_a_launchers_copy) {
   std::ofstream(game / "bin" / "demo") << "x";
   EXPECT(rekit::launchers_own((game / "bin" / "demo").string()) && !rekit::launchers_own((dir / "elsewhere").string()));
 }
+
+// The launcher's mark names the release it installed or updated the copy to (the counts, docs/counts.md): its tag
+// read from above the program, "" with no mark or no tag line.
+TEST(program_record_launchers_tag) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "launchers_tag";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  const fs::path game = dir / "games" / "mw3", app = game / "MechWarrior 3.app" / "Contents" / "MacOS";
+  fs::create_directories(app, ec), fs::create_directories(dir / "loose", ec);
+  std::ofstream(app / "mw3") << "x";
+  std::ofstream(dir / "loose" / "mw3") << "x";
+  EXPECT(rekit::launchers_tag((app / "mw3").string()).empty());
+  std::ofstream(game / rekit::kInstalledMark) << "# Installed by the launcher.\ngame=mw3\ntag=v1.8.6\nfrom=github\n";
+  EXPECT(rekit::launchers_tag((app / "mw3").string()) == "v1.8.6" && rekit::launchers_tag((dir / "loose" / "mw3").string()).empty());
+  std::ofstream(game / rekit::kInstalledMark, std::ios::trunc) << "game=mw3\n";
+  EXPECT(rekit::launchers_tag((app / "mw3").string()).empty() && rekit::launchers_own((app / "mw3").string()));
+}

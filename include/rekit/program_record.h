@@ -17,6 +17,9 @@ std::string self_path();
 
 // Whether `program` is in a game's folder a launcher made (kInstalledMark in a folder above it).
 bool launchers_own(const std::string& program);
+// The tag that mark names (its "tag=" line: the release the launcher installed or updated it to last), "" when no mark
+// is above `program` or it names none. The counts (docs/counts.md): the launcher counted its own install and update.
+std::string launchers_tag(const std::string& program);
 
 // The record for game `key` at `version`, written into `user_folder` when it changed. A caller writes it for a
 // released build only: a development one never links itself. Nothing is written for a launcher's own copy, or when

@@ -400,9 +400,44 @@ TEST(update_choices_note_and_count) {
   EXPECT(rekit::write_update_note(user.string(), {"1.2.0", "1.4.0", "http://s.example/c", false}));
   EXPECT(rekit::take_update_note(user.string(), &n) && !n.github && n.counts.empty());  // https only
   EXPECT(rekit::update_count_url("https://s.example/c", "demo", "1.2.0", "1.4.0", false, "game") ==
-         "https://s.example/c?kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=game&src=mirror");
+         "https://s.example/c?kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=game&via=game&src=mirror");
   EXPECT(rekit::update_count_url("https://s.example/c?x=1", "de mo", "", "1.4", true, "game") ==
-         "https://s.example/c?x=1&kind=update&game=de_mo&from=unknown&to=1.4&launcher=game&src=github");
+         "https://s.example/c?x=1&kind=update&game=de_mo&from=unknown&to=1.4&launcher=game&via=game&src=github");
+}
+
+// The counts (docs/counts.md): every field in its place, an install's from= empty, who did it (via) from the agent;
+// what a start counts (an install only after a fresh setup with no earlier start, in a copy the launcher did not
+// install; an update by hand only from an older recorded version the launcher's mark does not name); the last
+// version kept with the prefs; the fresh setup's note taken once.
+TEST(counts_fields_rules_and_records) {
+  EXPECT(rekit::count_url("https://s.example/hit", "install", "mw3", "", "1.8.6", "game", "game", "none") ==
+         "https://s.example/hit?kind=install&game=mw3&from=&to=1.8.6&launcher=game&via=game&src=none");
+  EXPECT(rekit::count_url("https://s.example/hit", "update", "mw3", "1.8.5", "1.8.6", "game", "hand", "none") ==
+         "https://s.example/hit?kind=update&game=mw3&from=1.8.5&to=1.8.6&launcher=game&via=hand&src=none");
+  EXPECT(rekit::update_count_url("https://s.example/c", "pm", "1.4.5", "1.4.6", true, "launcher") ==
+         "https://s.example/c?kind=update&game=pm&from=1.4.5&to=1.4.6&launcher=launcher&via=launcher&src=github");
+  using rekit::StartCount;
+  EXPECT(rekit::start_count("", "1.8.6", true, "") == StartCount::kInstall);
+  EXPECT(rekit::start_count("", "1.8.6", false, "") == StartCount::kNone);           // the first start after the counts came
+  EXPECT(rekit::start_count("", "1.8.6", true, "v1.8.6") == StartCount::kNone);      // the launcher counted its install
+  EXPECT(rekit::start_count("1.8.5", "1.8.6", false, "") == StartCount::kHand);
+  EXPECT(rekit::start_count("1.8.5", "1.8.6", true, "") == StartCount::kHand);       // set up again: still one update
+  EXPECT(rekit::start_count("1.8.5", "1.8.6", false, "v1.8.6") == StartCount::kNone);  // the launcher's update
+  EXPECT(rekit::start_count("1.8.5", "1.8.6", false, "v1.8.5") == StartCount::kHand);  // by hand over its copy
+  EXPECT(rekit::start_count("1.8.6", "1.8.6", true, "") == StartCount::kNone);       // set up again
+  EXPECT(rekit::start_count("1.9.0", "1.8.6", false, "") == StartCount::kNone);      // an older one started
+  EXPECT(rekit::start_count("", "", true, "") == StartCount::kNone);                 // a build with no version
+  const fs::path user = fs::path(REKIT_TEST_TMP) / "counts-user";
+  std::error_code ec;
+  fs::remove_all(user, ec);
+  rekit::UpdatePrefs p = rekit::read_update_prefs(user.string());
+  EXPECT(p.last_version.empty());
+  p.last_version = "1.8.5", p.last_check = 7;
+  EXPECT(rekit::write_update_prefs(user.string(), p));
+  p = rekit::read_update_prefs(user.string());
+  EXPECT(p.last_version == "1.8.5" && p.last_check == 7 && p.ask_at_start);
+  EXPECT(!rekit::take_first_setup(user.string()) && !rekit::note_first_setup(""));
+  EXPECT(rekit::note_first_setup(user.string()) && rekit::take_first_setup(user.string()) && !rekit::take_first_setup(user.string()));
 }
 
 // The kit's update.log: kept to the last five updates (a line marked "== " after the time starts one) and 200 lines at
