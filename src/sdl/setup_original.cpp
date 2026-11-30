@@ -84,7 +84,7 @@ bool fetch_url(const std::string& url, const std::string& to, uint64_t size, int
     if (resume) args.insert(args.end(), {"--continue-at", "-"});
     args.push_back(url);
     if (const char* to_file = SDL_getenv("REKIT_CURL_ARGS_TO"))
-      if (std::ofstream f(to_file, std::ios::app); f)
+      if (std::ofstream f(to_file, std::ios::app | std::ios::binary); f)  // "\n" on every system, as the checks read
         for (const std::string& a : args) f << a << "\n";
     std::vector<const char*> argv;
     for (const std::string& a : args) argv.push_back(a.c_str());

@@ -171,7 +171,11 @@ TEST(counts_dead_or_silent_server_never_holds_the_game) {
     EXPECT(rekit::sdl::count_start(s.w.src, s.user.string(), "", false) == StartCount::kInstall);
     const double took = seconds_since(t);
     std::printf("  a dead port: %.2f s\n", took);
+#if defined(_WIN32)
+    EXPECT(took < 3.0);  // Windows retries a refused connect for about 2 s before curl hears of it
+#else
     EXPECT(took < 2.0);
+#endif
   }
   {
     Server silent(Server::kHold);
