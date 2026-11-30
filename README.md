@@ -51,6 +51,15 @@ its code is notarized, macOS protects a launched bundle and the staple fails
 (Error 73). A build's own smoke start runs an unlaunched `ditto` copy, which
 has the same code directory hash.
 
+Apple's side is given a time limit, so a build never needs a watchdog of its
+own: each notarytool submit or wait gets 30 minutes (`RE_NOTARY_LIMIT`, in
+seconds), and each Gatekeeper verdict 10 (`RE_SPCTL_LIMIT`). When a submit
+runs out of time, notarytool's history decides what happens next. If the file
+reached Apple, that submission is waited for and is never sent twice;
+otherwise the file is submitted once more. A second timeout fails the build.
+notarytool's own `--timeout` covers only the waiting: an upload once hung for
+two hours with nothing in the history.
+
 Gatekeeper checks only what carries the quarantine flag (a browser's
 download). A game the launcher downloads and installs itself has none, so a
 signed launcher matters first; a game's own DMG matters when a player

@@ -9,6 +9,11 @@
 #   RE_ALLOW_UNSIGNED=1 lets a build that will not be notarized go on (development and check builds).
 #                       Without it, such a build is refused, so an unnotarized DMG never reaches a release.
 #   MW3_SIGN_IDENTITY, MW3_NOTARY_PROFILE and MW3_ALLOW_UNSIGNED are read when the RE_ ones are unset.
+#   RE_NOTARY_LIMIT     seconds one notarytool submit or wait may take (default 1800). Past it, notarytool's history
+#                       is read: a submission of this file made since is waited for (the same limit), else the file
+#                       is submitted once more; a second limit reached fails the build. notarytool's own --timeout
+#                       covers only the waiting, not the upload (one upload once hung 2 h with nothing in history).
+#   RE_SPCTL_LIMIT      seconds Gatekeeper's verdict (spctl --assess) may take (default 600); past it, the build fails.
 #
 # Commands:
 #   sign_notarize.sh check
@@ -34,6 +39,9 @@ set -euo pipefail
 ID="${RE_SIGN_IDENTITY:-${MW3_SIGN_IDENTITY:--}}"
 PROFILE="${RE_NOTARY_PROFILE:-${MW3_NOTARY_PROFILE:-}}"
 ALLOW="${RE_ALLOW_UNSIGNED:-${MW3_ALLOW_UNSIGNED:-}}"
+
+LIMIT="${RE_NOTARY_LIMIT:-1800}"
+SPCTL_LIMIT="${RE_SPCTL_LIMIT:-600}"
 
 usage() { sed -n '/^# Commands:/,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' >&2; exit 2; }
 
@@ -108,12 +116,56 @@ cmd_app() {
   codesign --verify --deep --strict --verbose=2 "$app"
 }
 
+# limited SECS CMD...: CMD run in a process group of its own; past SECS the group is stopped (TERM, then KILL 5 s on)
+# and the exit is 124, as timeout(1)'s. Otherwise CMD's own exit.
+limited() {
+  perl -MPOSIX=:sys_wait_h -e '
+    my $t = shift; my $p = fork; die "fork: $!" unless defined $p;
+    if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127; }
+    my $stop = sub {  # TERM, up to 5 s to go, then KILL
+      kill "TERM", -$p;
+      for (1 .. 50) { return if waitpid($p, WNOHANG) > 0; select(undef, undef, undef, 0.1); }
+      kill "KILL", -$p; waitpid($p, 0);
+    };
+    $SIG{ALRM} = sub { $stop->(); exit 124; };
+    $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { $stop->(); exit 130; };
+    alarm $t; waitpid($p, 0); alarm 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);' "$@"
+}
+# A notarytool answer (submit --wait, or wait): "status id", or "" when there is none.
+status_of() { printf '%s' "$1" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("status",""), d.get("id",""))' 2>/dev/null || true; }
+# The id of the latest submission named NAME made at or after SINCE (UTC, ISO 8601), from notarytool's history.
+submitted_since() {
+  local hist
+  hist=$(limited 120 xcrun notarytool history --keychain-profile "$PROFILE" --output-format json 2>/dev/null) || return 0
+  printf '%s' "$hist" | python3 -I -c '
+import json, sys
+name, since = sys.argv[1], sys.argv[2]
+rows = [r for r in json.load(sys.stdin).get("history", []) if r.get("name") == name and r.get("createdDate", "")[:19] >= since[:19]]
+rows.sort(key=lambda r: r.get("createdDate", ""))
+print(rows[-1]["id"] if rows else "")' "$1" "$2" 2>/dev/null || true
+}
 # FILE notarized, or exit 1 with Apple's log.
 submit() {
-  local said status
+  local said status try since id rc
   echo "Notarizing $2 (a few minutes)..."
-  said=$(xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait --output-format json) || true
-  status=$(printf '%s' "$said" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("status",""), d.get("id",""))' 2>/dev/null || true)
+  for try in 1 2; do
+    since=$(date -u -v-120S +%Y-%m-%dT%H:%M:%S)  # 2 min early: Apple's clock and ours may differ
+    rc=0; said=$(limited "$LIMIT" xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait --output-format json) || rc=$?
+    status=$(status_of "$said")
+    [ "$rc" = 124 ] || break
+    echo "notarization: no answer in $LIMIT s (try $try of 2); notarytool's history read" >&2
+    id=$(submitted_since "$(basename "$1")" "$since")
+    if [ -n "$id" ]; then  # it went up: waited for, never sent twice
+      echo "notarization: $id was submitted; waiting for it" >&2
+      rc=0; said=$(limited "$LIMIT" xcrun notarytool wait "$id" --keychain-profile "$PROFILE" --output-format json) || rc=$?
+      status=$(status_of "$said")
+      [ "$rc" = 124 ] && status="" && echo "notarization: $id still unanswered after another $LIMIT s" >&2
+      break
+    fi
+    [ "$try" = 2 ] && { echo "notarization: $2 timed out twice, nothing in notarytool's history" >&2; exit 1; }
+    echo "notarization: nothing in notarytool's history since $since: submitted again" >&2
+  done
   if [ "${status%% *}" != "Accepted" ]; then
     echo "notarization: ${status:-no answer}" >&2
     [ -n "${status#* }" ] && xcrun notarytool log "${status#* }" --keychain-profile "$PROFILE" >&2 || true
@@ -131,6 +183,13 @@ staple() {
   echo "stapler: $1 could not be stapled" >&2
   exit 1
 }
+# Gatekeeper's verdict (spctl --assess ARGS), within RE_SPCTL_LIMIT.
+gatekeeper() {
+  local rc=0
+  limited "$SPCTL_LIMIT" spctl --assess "$@" || rc=$?
+  [ "$rc" = 124 ] && { echo "spctl: no verdict in $SPCTL_LIMIT s for ${*: -1}" >&2; exit 1; }
+  [ "$rc" = 0 ] || exit "$rc"
+}
 cmd_notarize() {
   local app="${1:?sign_notarize.sh notarize APP}"
   [ -d "$app/Contents" ] || { echo "not an app: $app" >&2; exit 1; }
@@ -138,12 +197,13 @@ cmd_notarize() {
   decide
   [ "$NOTARIZE" = 1 ] || return 0
   local tmp; tmp=$(mktemp -d)
-  ditto -c -k --keepParent "$app" "$tmp/app.zip"
-  submit "$tmp/app.zip" "$app"
+  local zip; zip="$tmp/$(basename "$app" .app).zip"  # its name in notarytool's history
+  ditto -c -k --keepParent "$app" "$zip"
+  submit "$zip" "$app"
   rm -rf "$tmp"
   staple "$app"
   xcrun stapler validate "$app"
-  spctl --assess --type execute --verbose=2 "$app"
+  gatekeeper --type execute --verbose=2 "$app"
 }
 cmd_dmg() {
   local dmg="${1:?sign_notarize.sh dmg DMG [APP]}" app="${2:-}"
@@ -154,10 +214,10 @@ cmd_dmg() {
   submit "$dmg" "$dmg"
   staple "$dmg"
   xcrun stapler validate "$dmg"
-  spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+  gatekeeper --type open --context context:primary-signature --verbose=2 "$dmg"
   if [ -n "$app" ]; then
     staple "$app"
-    spctl --assess --type execute --verbose=2 "$app"
+    gatekeeper --type execute --verbose=2 "$app"
   fi
 }
 
