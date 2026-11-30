@@ -20,6 +20,7 @@ add_library(rekit STATIC
   src/shared_original.cpp
   src/needs.cpp
   src/old_install.cpp
+  src/old_mac_apps.cpp
   src/hash.cpp
   src/installshield.cpp
   src/manifest.cpp
@@ -41,6 +42,9 @@ add_library(rekit STATIC
 set_target_properties(rekit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # third_party: miniz's inflate (tinfl), public for a game that inflates too.
 target_include_directories(rekit PUBLIC include third_party)
+if(APPLE)
+  target_link_libraries(rekit PUBLIC "-framework Foundation")  # the Trash (old_mac_apps.cpp)
+endif()
 
 # Test programs link this as well (never a shipped one): /Applications becomes REKIT_APPLICATIONS (rekit/test_build.h).
 add_library(rekit_test_build OBJECT src/test_build.cpp)
@@ -110,7 +114,7 @@ if(TARGET SDL3::SDL3)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
-  add_executable(rekit_tests tests/main.cpp tests/test_archive.cpp tests/test_cue_audio.cpp tests/test_cabinets.cpp tests/test_files.cpp tests/test_family_folder.cpp tests/test_game_folder.cpp tests/test_game_location.cpp tests/test_shared_original.cpp tests/test_needs.cpp tests/test_sources.cpp tests/test_search.cpp tests/test_status.cpp tests/test_backup.cpp tests/test_update.cpp tests/test_names.cpp tests/test_original.cpp tests/test_sign.cpp tests/test_data_folder.cpp tests/test_program_record.cpp tests/test_settings.cpp tests/test_slow_watch.cpp tests/test_code_page.cpp tests/test_old_install.cpp)
+  add_executable(rekit_tests tests/main.cpp tests/test_archive.cpp tests/test_cue_audio.cpp tests/test_cabinets.cpp tests/test_files.cpp tests/test_family_folder.cpp tests/test_game_folder.cpp tests/test_game_location.cpp tests/test_shared_original.cpp tests/test_needs.cpp tests/test_sources.cpp tests/test_search.cpp tests/test_status.cpp tests/test_backup.cpp tests/test_update.cpp tests/test_names.cpp tests/test_original.cpp tests/test_sign.cpp tests/test_data_folder.cpp tests/test_program_record.cpp tests/test_settings.cpp tests/test_slow_watch.cpp tests/test_code_page.cpp tests/test_old_install.cpp tests/test_old_mac_apps.cpp)
   target_include_directories(rekit_tests PRIVATE tests)
   target_compile_definitions(rekit_tests PRIVATE REKIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_sources(rekit_tests PRIVATE tests/test_manifest.cpp)  # the install record (CHECK MY FILES)

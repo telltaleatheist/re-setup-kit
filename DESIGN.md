@@ -996,6 +996,27 @@ moves into the family folder. The old defaults:
     denied", not as "another disk": a refused rename whose two volumes
     differ is copied too.
 
+### Earlier copies of a Mac app go to the Trash (2026-11-29)
+
+`rekit::trash_old_mac_apps` (`rekit/old_mac_apps.h`): a release from before the
+family folder sat loose in `/Applications` or `~/Applications`. Once a game
+runs from its family folder, an earlier copy of the same app is moved to the
+Trash, as the player would drag it there, only when every one of these holds:
+- it is a real `.app` folder directly in one of those folders, not a link;
+- it isn't this program's app;
+- its `Info.plist` names this game's bundle id;
+- its version is not newer than this program's;
+- its files are unchanged: the record inside it
+  (`Contents/Resources/rebuild-files.sha256`) checks clean, and
+  `codesign --verify --deep --strict` passes;
+- nothing runs from inside it.
+
+Anything else stays and is logged with why. A newer copy, a changed one, one
+without a record and an unreadable version are all kept. The player's note
+names what went. The Trash (NSFileManager), the running check (libproc) and the
+signature check are the system's by default and stand-ins in checks
+(tests/test_old_mac_apps.cpp), so no test reaches the real Trash.
+
 ### A player's own copy is read where it is
 
 A found installed copy is used where it is, at once, on a first start; CHANGE

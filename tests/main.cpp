@@ -116,6 +116,11 @@ int main() {
   // A stand-in Windows Setup for the update helper's failure path (test_update_sdl.cpp): this program, copied, ends with
   // the code asked for and does nothing else.
   if (const char* code = std::getenv("REKIT_STAND_IN_SETUP_EXIT"); code && *code) return std::atoi(code);
+  // A program that runs a while and nothing else (test_old_mac_apps.cpp: one running from inside an app), at most 60 s.
+  if (const char* secs = std::getenv("REKIT_TEST_SLEEP_SECONDS"); secs && *secs) {
+    for (int i = 0; i < std::min(std::atoi(secs), 60) * 10; ++i) usleep(100 * 1000);
+    return 0;
+  }
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::vector<RealPlace> real = own_home();
   // Silent: no test, and no program a test starts, plays through the speakers (a driver already asked for stays).
