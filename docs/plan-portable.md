@@ -75,7 +75,10 @@ Each program asks `portable_mode(program folder)` first, where it picks its user
 | Revenge Rebuild | revenge-re `Setup.cpp` `pref_folder`, `game_paths.cpp` | its saves |
 
 Each zip's packaging adds `portable.txt` (its text: what the file does, and that deleting it makes the copy use
-the usual user folder).
+the usual user folder). The packaging's file record (`tools/files_manifest.py`, `.ps1`) never lists `portable.txt` beside the program
+or `user-data/` (2026-11-30): a launcher that isn't portable takes `portable.txt` out of a game's zip as it installs
+it (mw3-re launcher.md, Portable mode), and CHECK MY FILES would then call it missing. Test:
+`manifest_tool_leaves_out_the_portable_mode` (break: recorded, then "missing: portable.txt").
 
 ## Tests
 

@@ -13,6 +13,9 @@ On Linux, before the
 AppImage is squashed. On Windows, before the setup or the zip is made (files_manifest.ps1 beside this, the same
 bytes, where the package step has no Python). Files the game itself rewrites in its folder
 are recorded as they ship; the game names them (MenuHooks::rewritten) and the check never compares them.
+Never recorded: portable.txt beside the program and its user-data/ (rekit/portable.h): a mode switch and the player's
+own files, not the program's. A launcher that isn't portable takes portable.txt out of a game's zip as it installs it,
+so a record naming it would have CHECK MY FILES call it missing.
 
     tools/files_manifest.py <folder> [--leave-out NAME ...]
 """
@@ -22,6 +25,7 @@ import os
 import sys
 
 RECORD = 'rebuild-files.sha256'
+PORTABLE = ('portable.txt', 'user-data')  # rekit/portable.h's kPortableMark and kPortableData, at the top only
 
 
 def main():
@@ -37,6 +41,8 @@ def main():
             p = os.path.join(top, n)
             rel = os.path.relpath(p, root).replace(os.sep, '/')
             if rel in (RECORD, RECORD + '.part') or os.path.islink(p) or not os.path.isfile(p) or n.lower() in leave:
+                continue
+            if rel.split('/')[0].lower() in PORTABLE:
                 continue
             files.append(rel)
     lines = []

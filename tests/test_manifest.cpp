@@ -1,4 +1,6 @@
 // The install record CHECK MY FILES reads (manifest.h): written, read, checked.
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -93,4 +95,33 @@ TEST(manifest_rewritten_files_are_never_compared) {
   EXPECT(c.ok() && c.checked == 1);
   c = rekit::check_files(d, {}, nullptr);  // the same without the list: both reported
   EXPECT(c.changed == std::vector<std::string>{"HISCORE.DAT"} && c.missing == std::vector<std::string>{"cfg/orig.cfg"});
+}
+
+// The packaging tool (tools/files_manifest.py, .ps1 on Windows) never records portable.txt beside the program or its
+// user-data/ (rekit/portable.h, 2026-11-30): a launcher that isn't portable takes portable.txt out of a game's zip as it
+// installs it, and CHECK MY FILES then finds nothing missing. One in a subfolder is the program's, recorded.
+TEST(manifest_tool_leaves_out_the_portable_mode) {
+  const std::string d = tmp("portable_zip");
+  fs::remove_all(d);
+  put(d + "/game.exe", "the program");
+  put(d + "/portable.txt", "keeps this copy's files in its folder");
+  put(d + "/user-data/save.txt", "a player's save");
+  put(d + "/data/portable.txt", "the program's own file of that name");
+#if defined(_WIN32)
+  const std::string cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File \"" + std::string(REKIT_SOURCE_DIR) +
+                          "\\tools\\files_manifest.ps1\" \"" + d + "\"";
+#else
+  const std::string cmd = "python3 \"" + std::string(REKIT_SOURCE_DIR) + "/tools/files_manifest.py\" \"" + d + "\"";
+#endif
+  EXPECT(std::system(cmd.c_str()) == 0);
+  std::vector<rekit::ManifestEntry> listed;
+  EXPECT(rekit::parse_manifest(read(d + "/" + rekit::kFilesManifest), &listed));
+  std::vector<std::string> paths;
+  for (const rekit::ManifestEntry& m : listed) paths.push_back(m.path);
+  EXPECT((paths == std::vector<std::string>{"data/portable.txt", "game.exe"}));
+  fs::remove(d + "/portable.txt");  // a usual launcher's install
+  const rekit::FilesCheck c = rekit::check_files(d, {}, nullptr);
+  for (const std::string& m : c.missing) std::printf("  missing: %s\n", m.c_str());
+  EXPECT(c.ok() && c.checked == 2);
+  fs::remove_all(d);
 }
