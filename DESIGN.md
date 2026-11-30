@@ -751,6 +751,19 @@ Rebuild", "Inception Rebuild", "Inception Remake", "Revenge Rebuild". "Pirate's 
 apostrophe: every Setup `[Code]` string, batch script and shell command quotes
 it, and each piece that builds these paths has a test with that name.
 
+**Tests never touch the real Mac folders (2026-11-29).** The Mac default probes
+the folder it picks (a file made and removed), which changed a player's real
+`/Applications/BattleTech` during a kit test run. A test program links the
+`rekit_test_build` target (`src/test_build.cpp`, compiled with
+`REKIT_TEST_BUILD`; `rekit/test_build.h`), and in it `REKIT_APPLICATIONS`
+stands in for `/Applications`, with or without `RE_KIT_TEST`. A shipped program
+never links it, so no variable moves its `/Applications`. A program run under
+`RE_KIT_TEST` without the test build (a game's test that starts the shipped
+program, or a test target that hasn't linked `rekit_test_build` yet) gets
+`/var/empty/rekit-test-applications`, which no one can write: it fails, never
+touching the real folder. Every game's test target that reaches the kit's Mac
+paths links `rekit_test_build`.
+
 - The program sits directly in L, beside `install/`, for every kind, including
   a copy the launcher installs. So a copy installed either way is the same copy.
 - L carries the game's mark, `rebuild-game-folder.txt` (`game=<key>`). The

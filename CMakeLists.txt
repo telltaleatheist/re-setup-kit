@@ -41,6 +41,11 @@ add_library(rekit STATIC
 set_target_properties(rekit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # third_party: miniz's inflate (tinfl), public for a game that inflates too.
 target_include_directories(rekit PUBLIC include third_party)
+
+# Test programs link this as well (never a shipped one): /Applications becomes REKIT_APPLICATIONS (rekit/test_build.h).
+add_library(rekit_test_build OBJECT src/test_build.cpp)
+target_compile_definitions(rekit_test_build PUBLIC REKIT_TEST_BUILD)
+target_link_libraries(rekit_test_build PUBLIC rekit)
 if(WIN32)
   target_link_libraries(rekit PUBLIC advapi32 shell32 ole32)  # the install search reads the registry; user_data_base
 endif()
@@ -109,7 +114,7 @@ if(PROJECT_IS_TOP_LEVEL)
   target_include_directories(rekit_tests PRIVATE tests)
   target_compile_definitions(rekit_tests PRIVATE REKIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_sources(rekit_tests PRIVATE tests/test_manifest.cpp)  # the install record (CHECK MY FILES)
-  target_link_libraries(rekit_tests PRIVATE rekit)
+  target_link_libraries(rekit_tests PRIVATE rekit rekit_test_build)
   target_compile_definitions(rekit_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
   if(TARGET rekit_sdl)
     target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp)

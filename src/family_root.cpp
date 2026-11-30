@@ -10,6 +10,7 @@
 
 #include "narrow.h"
 #include "rekit/family_folder.h"
+#include "rekit/test_build.h"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -195,6 +196,16 @@ bool write_family_root(const FamilyRoot& r, std::string* error) {
   return true;
 }
 
+namespace test_build {
+const char* (*applications_stand_in)() = nullptr;
+}  // namespace test_build
+
+const char* applications_folder() {
+  if (test_build::applications_stand_in) return test_build::applications_stand_in();
+  const char* check = std::getenv("RE_KIT_TEST");
+  return check && *check ? kNoApplications : "/Applications";
+}
+
 std::string default_family_root(bool all_users) {
 #if defined(_WIN32)
   if (all_users) {
@@ -205,10 +216,7 @@ std::string default_family_root(bool all_users) {
   return local.empty() ? std::string() : (fs::path(local) / "Programs" / kFamilyOrg).string();
 #elif defined(__APPLE__)
   (void)all_users;
-  // REKIT_APPLICATIONS stands in for /Applications in checks only (RE_KIT_TEST set): no stray variable moves an app.
-  const std::string stand_in = env("RE_KIT_TEST").empty() ? std::string() : env("REKIT_APPLICATIONS");
-  const std::string apps = stand_in.empty() ? std::string("/Applications") : stand_in;
-  const fs::path shared = fs::path(apps) / kFamilyOrg;
+  const fs::path shared = fs::path(applications_folder()) / kFamilyOrg;  // a test build's stand-in (test_build.h)
   if (can_write_or_make(shared.string())) return shared.string();
   const std::string home = env("HOME");
   return home.empty() ? shared.string() : (fs::path(home) / "Applications" / kFamilyOrg).string();

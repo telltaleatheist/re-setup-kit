@@ -13,6 +13,7 @@
 #endif
 
 #include "check.h"
+#include "rekit/family_folder.h"
 #include "rekit/family_root.h"
 
 namespace check {
@@ -84,9 +85,17 @@ std::string touched(const RealPlace& was) {
 // made or changed one fails, naming it.
 std::vector<RealPlace> own_home() {
   std::vector<RealPlace> real;
-  for (const std::string& p : {rekit::default_family_root(false), rekit::default_family_root(true), rekit::family_root_record_path(),
-                               rekit::family_settings_root()})
-    real.push_back(look(p));
+#if defined(__APPLE__)
+  // The Mac default probes the folder it picks (a file made and removed): the real places by name, only looked at.
+  const char* real_home = std::getenv("HOME");
+  std::vector<std::string> places = {std::string("/Applications/") + rekit::kFamilyOrg};
+  if (real_home && *real_home) places.push_back((fs::path(real_home) / "Applications" / rekit::kFamilyOrg).string());
+#else
+  std::vector<std::string> places = {rekit::default_family_root(false), rekit::default_family_root(true)};
+#endif
+  places.push_back(rekit::family_root_record_path());
+  places.push_back(rekit::family_settings_root());
+  for (const std::string& p : places) real.push_back(look(p));
   if (const char* w = std::getenv("REKIT_GUARD_WATCH"); w && *w) real.push_back(look(w));  // checks of the guard itself
   const fs::path home = fs::path(rekit_test_tmp()) / "home";
   struct Var { const char* name; const char* under; };

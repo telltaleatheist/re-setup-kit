@@ -30,7 +30,7 @@ GameLocation game_location(const std::string& program, const std::string& key, c
                            const std::vector<std::string>& stay = {"install", "music", "video", "rebuild-game-folder.txt", "rebuild-games.txt"});
 
 // Whether `dir` is an Applications folder a loose app gets moved out of: /Applications or ~/Applications
-// (REKIT_APPLICATIONS stands in for /Applications only in checks, with RE_KIT_TEST set).
+// (a test build's stand-in for /Applications: rekit/test_build.h).
 bool is_applications_folder(const std::string& dir);
 
 // A loose Mac app moved into `folder` (DESIGN.md, Existing installs): `folder` claimed for `key` (made and marked; one

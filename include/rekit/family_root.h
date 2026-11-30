@@ -39,7 +39,7 @@ bool write_family_root(const FamilyRoot& r, std::string* error);
 
 // The platform default: %LOCALAPPDATA%\Programs\BattleTech (per-user) or %ProgramFiles%\BattleTech (all users);
 // /Applications/BattleTech when this user can make or write it, else ~/Applications/BattleTech; ~/BattleTech.
-// REKIT_APPLICATIONS stands in for /Applications only in checks (with RE_KIT_TEST set).
+// A test build's stand-in for /Applications: rekit/test_build.h.
 std::string default_family_root(bool all_users);
 
 // The root a new game defaults to: the record's, unless it is gone and can't be made again, can't be written, or is

@@ -12,10 +12,12 @@
 #endif
 
 #include "check.h"
+#include "rekit/family_folder.h"
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
 #include "rekit/game_location.h"
 #include "rekit/manifest.h"
+#include "rekit/test_build.h"
 #include "rekit/update.h"
 
 namespace fs = std::filesystem;
@@ -48,6 +50,9 @@ struct ProcessEnv {
     else unset.push_back(name);
     raw(name, value.c_str());
   }
+  void clear(const char* name) {
+    if (const char* v = std::getenv(name)) was.push_back({name, v}), raw(name, nullptr);
+  }
   ~ProcessEnv() {
     for (const auto& [n, v] : was) raw(n, v.c_str());
     for (const std::string& n : unset) raw(n, nullptr);
@@ -62,7 +67,7 @@ void own_home(ProcessEnv& env, const fs::path& home) {
   env.set("LOCALAPPDATA", (home / "Local").string());
   env.set("ProgramFiles", (home / "Program Files").string());
   env.set("REKIT_APPLICATIONS", (home / "Applications-shared").string());
-  env.set("RE_KIT_TEST", "1");  // the stand-in counts only in checks
+  env.set("RE_KIT_TEST", "1");  // the move checks' stand-ins (REKIT_MOVE_*) count only in checks
   fs::create_directories(home / "Applications-shared");
 }
 
@@ -186,12 +191,17 @@ TEST(game_location_by_kind) {
   EXPECT(rekit::game_location((own / "MechWarrior 3.app").string(), "mw3", "MechWarrior 3", K::kMacApp).folder.empty());
   // A build in its tree: the user folder.
   EXPECT(rekit::game_location(home.string(), "mw3", "MechWarrior 3", K::kDevelopment).folder.empty());
-  // The Applications stand-in only in checks: without RE_KIT_TEST no variable redirects where an app moves.
+  // The Applications stand-in only in a test build (rekit_test_build): as a shipped program, with no hook, no variable
+  // redirects where an app moves; a check (RE_KIT_TEST) there gets the folder no one can write. Only looked at here.
   EXPECT(rekit::is_applications_folder((home / "Applications-shared").string()));
-  env.set("RE_KIT_TEST", "");
-  ProcessEnv::raw("RE_KIT_TEST", nullptr);
+  const auto hook = rekit::test_build::applications_stand_in;
+  rekit::test_build::applications_stand_in = nullptr;
   EXPECT(!rekit::is_applications_folder((home / "Applications-shared").string()));
-  ProcessEnv::raw("RE_KIT_TEST", "1");
+  EXPECT(std::string(rekit::applications_folder()) == rekit::kNoApplications);
+  env.clear("RE_KIT_TEST");
+  EXPECT(std::string(rekit::applications_folder()) == "/Applications");
+  rekit::test_build::applications_stand_in = hook;
+  EXPECT(rekit::is_applications_folder((home / "Applications-shared").string()));
 }
 
 TEST(game_location_moves_a_loose_mac_app) {
@@ -499,5 +509,30 @@ TEST(user_data_base_and_the_fallback_folder) {
   env.set("APPDATA", "");  // the account's Roaming known folder, only named here (nothing made there)
   const std::string named = rekit::user_data_base();
   EXPECT(!named.empty() && named.find("Roaming") != std::string::npos);
+#endif
+}
+
+// The harness's stand-in for /Applications (2026-11-29: the Mac default's write probe went into a real
+// /Applications/BattleTech): a test program (rekit_test_build) puts REKIT_APPLICATIONS there with RE_KIT_TEST unset,
+// the probe lands in it; with the variable unset, a folder no one can write. A shipped program has no hook.
+TEST(test_build_puts_applications_in_the_stand_in) {
+  EXPECT(rekit::test_build::applications_stand_in != nullptr);
+  ProcessEnv env;
+  const fs::path home = fresh("apps-stand-in"), apps = home / "Applications-shared";
+  fs::create_directories(apps);
+  env.set("HOME", home.string());
+  env.set("REKIT_APPLICATIONS", apps.string());
+  env.clear("RE_KIT_TEST");
+  EXPECT(std::string(rekit::applications_folder()) == apps.string() && rekit::is_applications_folder(apps.string()));
+  EXPECT(!rekit::is_applications_folder("/Applications"));
+#if defined(__APPLE__)
+  const std::string root = rekit::default_family_root(true);
+  std::printf("  the Mac default: %s\n", root.c_str());
+  EXPECT(root == (apps / rekit::kFamilyOrg).string());
+#endif
+  env.clear("REKIT_APPLICATIONS");
+  EXPECT(std::string(rekit::applications_folder()) == rekit::kNoApplications);
+#if defined(__APPLE__)
+  EXPECT(rekit::default_family_root(true) == (home / "Applications" / rekit::kFamilyOrg).string());  // no one can write it
 #endif
 }

@@ -10,6 +10,7 @@
 
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
+#include "rekit/test_build.h"
 #include "rekit/hash.h"
 #include "narrow.h"
 
@@ -60,10 +61,9 @@ GameLocation fallback(const std::string& why) {
 
 bool is_applications_folder(const std::string& dir) {
   std::error_code ec;
-  const char* stand_in = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_APPLICATIONS") : nullptr;  // checks only
   const char* home = std::getenv("HOME");
   const fs::path d = fs::path(dir).lexically_normal();
-  for (const fs::path& a : {fs::path(stand_in && *stand_in ? stand_in : "/Applications"),
+  for (const fs::path& a : {fs::path(applications_folder()),
                             home && *home ? fs::path(home) / "Applications" : fs::path()}) {
     if (a.empty()) continue;
     if (fs::exists(a, ec) && fs::exists(d, ec) ? fs::equivalent(a, d, ec) : a.lexically_normal() == d) return true;
