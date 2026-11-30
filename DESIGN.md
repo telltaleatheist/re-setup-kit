@@ -762,7 +762,10 @@ never links it, so no variable moves its `/Applications`. A program run under
 program, or a test target that hasn't linked `rekit_test_build` yet) gets
 `/var/empty/rekit-test-applications`, which no one can write: it fails, never
 touching the real folder. Every game's test target that reaches the kit's Mac
-paths links `rekit_test_build`.
+paths links `rekit_test_build`. Kit, setup and `--setup` test runs on the Mac go
+through `tools/macos/test_sandbox.sh <command>`: a write under `/Applications`
+or the account's real `~/Applications` kills the run (exit 137), so a test that
+reaches a real install dies instead of changing it.
 
 - The program sits directly in L, beside `install/`, for every kind, including
   a copy the launcher installs. So a copy installed either way is the same copy.

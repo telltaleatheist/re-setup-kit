@@ -1,0 +1,6 @@
+; The kit's test sandbox on the Mac (tools/macos/test_sandbox.sh): any write under /Applications or the real user's
+; ~/Applications kills the process at once, so a test that reaches a real install dies instead of changing it.
+(version 1)
+(allow default)
+(deny file-write* (subpath "/Applications") (with send-signal SIGKILL))
+(deny file-write* (subpath (param "USER_APPLICATIONS")) (with send-signal SIGKILL))
