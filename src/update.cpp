@@ -26,6 +26,7 @@
 #include "json.h"
 #include "rekit/archive.h"
 #include "rekit/files.h"
+#include "narrow.h"
 #include "rekit/manifest.h"
 #include "rekit/program_record.h"
 #include "rekit/game_folder.h"
@@ -329,7 +330,14 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
   for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::none, ec);
        !ec && it != fs::recursive_directory_iterator() && out.size() < most; it.increment(ec)) {
     const fs::path rel = it->path().lexically_relative(root);
-    const std::string top = rel.begin()->string(), path = rel.generic_string();
+    std::string top, path;  // a name outside the code page: no manifest names it, so it may not be the game's
+    if (!narrow(*rel.begin(), &top) || !narrow(rel, &path)) {
+      *unseen = true;
+      if (it->is_directory(ec) && !it->is_symlink(ec)) it.disable_recursion_pending();
+      if (ec) break;
+      continue;
+    }
+    std::replace(path.begin(), path.end(), '\\', '/');
     if (std::find(stay.begin(), stay.end(), top) != stay.end()) {  // what stays with the copy: not looked inside
       if (it->is_directory(ec) && !it->is_symlink(ec)) it.disable_recursion_pending();
       if (ec) break;

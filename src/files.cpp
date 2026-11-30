@@ -11,6 +11,16 @@
 #include "narrow.h"
 #include "rekit/hash.h"
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace rekit {
@@ -40,6 +50,21 @@ std::string safe_relative(const std::string& entry) {
 }
 
 bool is_safe_relative(const std::string& p) { return !p.empty() && safe_relative(p) == p; }
+
+std::string temp_folder(std::string* why) {
+  std::error_code ec;
+  const fs::path t = fs::temp_directory_path(ec);
+  if (ec || t.empty()) return why ? *why = "this computer has no temp folder" : std::string(), std::string();
+  std::string s;
+  if (narrow(t, &s)) return s;
+#if defined(_WIN32)
+  wchar_t brief[MAX_PATH];
+  const DWORD n = GetShortPathNameW(t.c_str(), brief, MAX_PATH);
+  if (n > 0 && n < MAX_PATH && narrow(fs::path(std::wstring(brief, n)), &s)) return s;
+#endif
+  if (why) *why = "the temp folder's name is outside this program's code page, and it has no short name";
+  return {};
+}
 
 bool path_inside(const std::string& base, const std::string& p) {
   std::error_code ec;

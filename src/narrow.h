@@ -18,4 +18,14 @@ inline bool narrow(const std::filesystem::path& p, std::string* out) {
   }
 }
 
+// What a log or a screen says in place of such a name.
+inline constexpr const char* kUnnarrowed = "(a name outside this program's code page)";
+
+// `p` as narrow text, else `instead` (a path the OS gave back for one built from narrow text: canonical, absolute,
+// the temporary folder, where a link or a long name can bring in what no narrow text had).
+inline std::string narrow_or(const std::filesystem::path& p, const std::string& instead) {
+  std::string s;
+  return narrow(p, &s) ? s : instead;
+}
+
 }  // namespace rekit

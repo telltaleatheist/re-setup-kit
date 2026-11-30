@@ -12,6 +12,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/manifest.h"
 #include "rekit/shared_original.h"
+#include "narrow.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -59,7 +60,8 @@ bool holds_files(const fs::path& p) {
   if (!fs::exists(fs::symlink_status(p, ec))) return false;
   if (!fs::is_directory(fs::symlink_status(p, ec))) return true;
   for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
-    const std::string n = it->path().filename().string();
+    std::string n;
+    if (!narrow(it->path().filename(), &n)) return true;  // not one of the fill's names: something else is there
     if (n != kFillStage && n != kFillOld && n != kFillMark && n != kFillLock) return true;
   }
   return false;

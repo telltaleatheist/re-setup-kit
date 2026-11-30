@@ -13,6 +13,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "narrow.h"
 
 namespace fs = std::filesystem;
 
@@ -201,8 +202,10 @@ std::vector<std::string> shared_original_candidates(const std::string& key, cons
     if (!real_dir(install) || same_as_any(install, exclude)) return;
     for (const std::string& o : out)
       if (fs::equivalent(install, o, ec)) return;
-    const std::string sha = read_source_record(install.string());
-    if (!sha.empty() && std::find(sha256s.begin(), sha256s.end(), sha) != sha256s.end()) out.push_back(install.string());
+    std::string at;  // a family folder named outside the code page: no game's, passed over
+    if (!narrow(install, &at)) return;
+    const std::string sha = read_source_record(at);
+    if (!sha.empty() && std::find(sha256s.begin(), sha256s.end(), sha) != sha256s.end()) out.push_back(at);
   };
   auto children = [&](const fs::path& root, bool marked) {
     if (root.empty() || !real_dir(root)) return;

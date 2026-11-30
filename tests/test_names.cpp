@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "check.h"
+#include "rekit/data_folder.h"
 #include "rekit/disc.h"
 #include "rekit/family_folder.h"
 #include "rekit/files.h"
@@ -16,6 +17,7 @@
 #include "rekit/manifest.h"
 #include "rekit/search.h"
 #include "rekit/sources.h"
+#include "rekit/update.h"
 
 namespace fs = std::filesystem;
 
@@ -112,5 +114,53 @@ TEST(names_outside_the_code_page_hash_check_and_move) {
     std::printf("  %s: %s\n", reinterpret_cast<const char*>(fs::path(name).u8string().c_str()), m.why.substr(0, 60).c_str());
     EXPECT(m.moved && !fs::exists(user) && fs::file_size(l / "install" / "data.bin", ec) == 5000);
   }
+  fs::remove_all(top, ec);
+}
+
+// The walks that judge a folder by what is in it (2026-11-29, kit 6(b)): a name outside the code page is never a throw
+// and never one of ours. A record leaves it out; a folder holding it holds something else (a stranger, data); a game
+// folder's walk past its record says it saw something it can't name. Where the name is text, it is judged by name.
+TEST(names_outside_the_code_page_in_the_folder_checks) {
+  const fs::path top = fs::temp_directory_path() / "rekit-names-checks";
+  std::error_code ec;
+  fs::remove_all(top, ec);
+  const fs::path odd = fs::path(u"x \u65e5\u672c.txt");
+  bool text = true;
+  try {
+    (void)(top / odd).string();
+  } catch (const std::exception&) {
+    text = false;
+  }
+  std::printf("  %s\n", text ? "the name is text here: judged by name" : "the name is not text here: passed over");
+  // A record of a folder holding it: written, its own files in it, the odd name only where it is text.
+  const fs::path rec = top / "record";
+  fs::create_directories(rec / "data");
+  std::ofstream(rec / "a.txt") << "a";
+  std::ofstream(rec / odd) << "odd";
+  std::string err;
+  EXPECT(rekit::write_manifest(rec.string(), {}, nullptr, &err) && err.empty());
+  std::ifstream in(rec / rekit::kFilesManifest);
+  std::vector<rekit::ManifestEntry> lines;
+  EXPECT(rekit::parse_manifest(std::string(std::istreambuf_iterator<char>(in), {}), &lines));
+  EXPECT(lines.size() == (text ? 2u : 1u) && lines[0].path == "a.txt");
+  // A folder holding only it: a stranger in a game folder, the player's data in a family folder.
+  const fs::path alone = top / "alone";
+  fs::create_directories(alone);
+  std::ofstream(alone / odd) << "odd";
+  bool unreadable = false;
+  EXPECT(!rekit::first_stranger(alone.string(), "", {}, &unreadable).empty() && !unreadable);
+  EXPECT(rekit::data_folder::holds_data(alone.string()));
+  // A package's folder, its record made, then the odd file put beside: foreign by name, else not seen.
+  const fs::path pkg = top / "package";
+  fs::create_directories(pkg);
+  std::ofstream(pkg / "game.exe") << "game";
+  EXPECT(rekit::write_manifest(pkg.string(), {}, nullptr, &err));
+  std::ofstream(pkg / odd) << "odd";
+  bool no_manifest = false, unseen = false;
+  const std::vector<std::string> foreign = rekit::foreign_files(pkg.string(), {}, 10, &no_manifest, &unseen);
+  EXPECT(!no_manifest && (text ? foreign.size() == 1 && !unseen : foreign.empty() && unseen));
+  // The temporary folder, as the kit's text.
+  std::string why;
+  EXPECT(!rekit::temp_folder(&why).empty() && why.empty());
   fs::remove_all(top, ec);
 }

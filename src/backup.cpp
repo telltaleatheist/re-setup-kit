@@ -6,6 +6,7 @@
 #include <fstream>
 
 #include "rekit/files.h"
+#include "narrow.h"
 
 namespace fs = std::filesystem;
 
@@ -47,15 +48,16 @@ Backup back_up(const std::string& user_folder, const std::vector<std::string>& p
     b.error = why;
     return b;
   };
-  const fs::path home = fs::weakly_canonical(user_folder, ec);
+  const std::string home = narrow_or(fs::weakly_canonical(user_folder, ec), user_folder);
   for (const std::string& p : paths) {
     fs::path from(p);
     if (from.is_relative()) from = fs::path(user_folder) / from;
     const fs::file_status st = fs::symlink_status(from, ec);
     if (!fs::exists(st)) continue;
     // Its place under user_folder when it is inside it, else its own name.
-    const fs::path full = fs::weakly_canonical(from, ec);
-    std::string rel = path_inside(home.string(), full.string()) ? fs::relative(full, home, ec).generic_string() : std::string();
+    const std::string full = narrow_or(fs::weakly_canonical(from, ec), from.string());
+    std::string rel = path_inside(home, full) ? narrow_or(fs::relative(fs::path(full), fs::path(home), ec), "") : std::string();
+    std::replace(rel.begin(), rel.end(), '\\', '/');
     if (rel.empty() || rel == ".") rel = from.filename().string();
     rel = safe_relative(rel);
     if (rel.empty()) continue;
@@ -81,8 +83,8 @@ Backup back_up(const std::string& user_folder, const std::vector<std::string>& p
   if (keep > 0) {
     std::vector<fs::path> same;
     for (const auto& e : fs::directory_iterator(base, ec)) {
-      const std::string n = e.path().filename().string();
-      if (!e.is_directory(ec) || n.size() <= kStampLength + 1 || n.compare(kStampLength + 1, what.size(), what) != 0) continue;
+      std::string n;  // a name outside the code page: no backup of the kit's
+      if (!narrow(e.path().filename(), &n) || !e.is_directory(ec) || n.size() <= kStampLength + 1 || n.compare(kStampLength + 1, what.size(), what) != 0) continue;
       const std::string tail = n.substr(kStampLength + 1 + what.size());
       if (!tail.empty() && tail.rfind(" (", 0) != 0) continue;  // another `what` that starts with this one
       if (fs::is_regular_file(e.path() / kBackupMark, ec)) same.push_back(e.path());

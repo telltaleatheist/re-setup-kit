@@ -19,6 +19,11 @@ std::string safe_relative(const std::string& entry);
 // part, no '/' at either end). For records the kit writes itself, which are never read loosely.
 bool is_safe_relative(const std::string& p);
 
+// This system's temporary folder as narrow text, the kit's paths' kind; "" with `why` when there is none, or (Windows)
+// when its name is outside the program's code page and it has no short (8.3) name that isn't: a user named outside
+// it on a system without the UTF-8 manifest's support (rekit/code_page.h).
+std::string temp_folder(std::string* why = nullptr);
+
 // Whether `p` resolves to a place inside `base` (links followed); `base` itself is not inside.
 bool path_inside(const std::string& base, const std::string& p);
 

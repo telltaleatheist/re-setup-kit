@@ -1,4 +1,5 @@
 #include "rekit/sdl/game_menu.h"
+#include "rekit/files.h"
 #include "rekit/settings.h"
 
 #include <algorithm>
@@ -341,7 +342,9 @@ struct GameMenu::Impl {
       return;
     live = std::thread([this, catalogs = u.catalogs, keys = u.keys, key = u.recipe.key, user = h.user_folder, file = u.allow_file] {
       std::error_code ec;
-      const fs::path dir = fs::temp_directory_path(ec) / ("rekit-live-" + key);
+      const std::string temp = rekit::temp_folder();
+      if (temp.empty()) return;  // no temp folder the kit's text can name: the built-in settings stay
+      const fs::path dir = fs::path(temp) / ("rekit-live-" + key);
       fs::create_directories(dir, ec);
       std::string text, why;
       if (fetch_signed_catalog(catalogs, keys, dir.string(), file, [this](double) { return !live_stop.load(); }, &text, &why) &&

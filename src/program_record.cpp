@@ -1,4 +1,5 @@
 #include "rekit/program_record.h"
+#include "narrow.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -48,7 +49,8 @@ std::string self_path() {
 #if defined(_WIN32)
   wchar_t buf[4096];
   const DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
-  return n > 0 && n < 4096 ? fs::path(std::wstring(buf, n)).string() : std::string();
+  // A program in a folder named outside the code page: its place unknown ("", as for no path at all), never a throw.
+  return n > 0 && n < 4096 ? narrow_or(fs::path(std::wstring(buf, n)), "") : std::string();
 #elif defined(__APPLE__)
   char buf[4096];
   uint32_t n = sizeof buf;

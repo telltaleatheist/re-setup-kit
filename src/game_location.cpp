@@ -11,6 +11,7 @@
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
+#include "narrow.h"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -213,7 +214,7 @@ void clear_copied(const fs::path& to, const std::vector<std::pair<fs::path, uint
     if (!is_link(p) && fs::is_regular_file(p, ec)) writable(p), fs::remove(p, ec);
   }
   for (const auto& e : files)
-    for (fs::path d = (to / e.first).parent_path(); d != to && d.string().size() > to.string().size(); d = d.parent_path())
+    for (fs::path d = (to / e.first).parent_path(); d != to && d.native().size() > to.native().size(); d = d.parent_path())
       if (is_link(d) || !fs::is_directory(d, ec) || !fs::is_empty(d, ec) || !fs::remove(d, ec)) break;
 }
 // `inner` is `outer` or a folder inside it, by their real paths, part by part. The real path (links resolved as far as
@@ -339,14 +340,14 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
   for (const auto& [rel, size] : files) {
     fs::create_directories((dest / rel).parent_path(), ec);
     if (!ec) fs::copy_file(f / rel, dest / rel, fs::copy_options::overwrite_existing, ec);
-    if (ec) return give_up("could not copy " + rel.string() + " (" + ec.message() + ")");
+    if (ec) return give_up("could not copy " + narrow_or(rel, kUnnarrowed) + " (" + ec.message() + ")");
     writable(dest / rel);
     if (const char* x = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_FLIP") : nullptr; x && *x && rel == x)  // checks
       if (std::fstream io(dest / rel, std::ios::in | std::ios::out | std::ios::binary); io) io.seekp(0), io.put('#');
-    if (fs::file_size(dest / rel, ec) != size || ec) return give_up(rel.string() + " did not copy whole");
+    if (fs::file_size(dest / rel, ec) != size || ec) return give_up(narrow_or(rel, kUnnarrowed) + " did not copy whole");
     // Copy, verify, then remove: each file's bytes checked against its source before the old copy can go.
     const std::string want = sha256_path_hex(f / rel);
-    if (want.empty() || sha256_path_hex(dest / rel) != want) return give_up(rel.string() + " did not copy the same");
+    if (want.empty() || sha256_path_hex(dest / rel) != want) return give_up(narrow_or(rel, kUnnarrowed) + " did not copy the same");
   }
   // The copy whole: the part mark in `to` (a stop from here on is finished by the next start), then away.
   if (fill) fs::rename(t / kMoveFillMark, t / kMovePartMark, ec);

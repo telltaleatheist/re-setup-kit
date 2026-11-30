@@ -1,4 +1,5 @@
 #include "rekit/sdl/update.h"
+#include "rekit/files.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -127,8 +128,8 @@ bool launched_by_launcher() {
 
 std::string update_dir(const std::string& temp, const std::string& key, std::string* error) {
   std::error_code ec;
-  const fs::path base = temp.empty() ? fs::temp_directory_path(ec) : fs::path(temp);
-  if (base.empty()) return *error = "this computer has no temp folder", std::string();
+  const fs::path base = temp.empty() ? fs::path(temp_folder(error)) : fs::path(temp);
+  if (base.empty()) return std::string();
   const fs::path dir = base / ("rekit-update-" + key);
   if (fs::exists(dir, ec) && !fs::exists(dir / kUpdateMark, ec) && !fs::is_empty(dir, ec))
     return *error = dir.string() + " is not the kit's folder, so nothing was written to it", std::string();
@@ -509,8 +510,7 @@ std::string update_failed_words_for(const std::string& said) {
 }
 
 std::string update_failed_words(const UpdateSource& src, std::string* detail) {
-  std::error_code ec;
-  const fs::path base = src.temp.empty() ? fs::temp_directory_path(ec) : fs::path(src.temp);
+  const fs::path base = src.temp.empty() ? fs::path(temp_folder()) : fs::path(src.temp);
   if (base.empty() || src.recipe.key.empty()) return {};
   std::string said = read_text(base / ("rekit-update-" + src.recipe.key) / kUpdateFailedName);  // never made here
   while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) said.pop_back();

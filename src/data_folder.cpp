@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "rekit/family_folder.h"
+#include "narrow.h"
 
 namespace fs = std::filesystem;
 
@@ -55,7 +56,12 @@ std::vector<std::string> files_of(const std::string& from, uint64_t* bytes, std:
   }
   // Anything that cannot be read or copied stops the move: it would be lost at the switch.
   for (; it != end; it.increment(ec)) {
-    const std::string rel = it->path().lexically_relative(root).generic_string();
+    std::string rel;
+    if (!narrow(it->path().lexically_relative(root), &rel)) {  // a name no narrow text can hold would be lost
+      *error = "Cannot move " + std::string(kUnnarrowed) + " in " + from + ". Nothing was changed.";
+      return out;
+    }
+    std::replace(rel.begin(), rel.end(), '\\', '/');  // generic_string's form, from narrow text
     if (rel.find('/') == std::string::npos && not_data(rel)) continue;
     const bool link = it->is_symlink(ec);
     if (!ec && !link && it->is_directory(ec)) continue;
@@ -144,7 +150,7 @@ bool not_data(const std::string& name) {
 bool holds_data(const std::string& dir) {
   std::error_code ec;
   for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-    if (!not_data(it->path().filename().string())) return true;
+    if (std::string n; !narrow(it->path().filename(), &n) || !not_data(n)) return true;  // none of ours: data
   return static_cast<bool>(ec);
 }
 
@@ -212,12 +218,14 @@ std::string family_move(const std::string& usual, const Game& game, bool move) {
   std::vector<std::pair<std::string, std::string>> moved;
   for (fs::directory_iterator it(org, ec), end; !ec && it != end; it.increment(ec)) {
     const fs::path was = old_org / it->path().filename();
-    if (it->is_directory() && fs::exists(was / kPointer)) moved.emplace_back(was.string(), it->path().string());
+    std::string now, then;  // a family folder named outside the code page: no game's, passed over
+    if (it->is_directory() && fs::exists(was / kPointer) && narrow(it->path(), &now) && narrow(was, &then))
+      moved.emplace_back(then, now);
   }
   for (fs::directory_iterator it(org, ec), end; !ec && it != end; it.increment(ec))
-    if (it->is_directory())
+    if (std::string dir; it->is_directory() && narrow(it->path(), &dir))
       for (const std::string& cfg : game.configs)
-        retarget_config((fs::path(resolve(it->path().string(), game).dir) / cfg).string(), moved);
+        retarget_config((fs::path(resolve(dir, game).dir) / cfg).string(), moved);
   std::printf("%sthe family folder: %s moved to %s (a pointer left there for earlier versions)\n", game.log_prefix.c_str(), old.c_str(),
               usual.c_str());
   return usual;

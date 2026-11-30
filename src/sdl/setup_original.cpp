@@ -1,4 +1,6 @@
 #include "rekit/sdl/setup_original.h"
+#include "rekit/files.h"
+#include "../narrow.h"
 
 #include <SDL3/SDL.h>
 
@@ -166,8 +168,8 @@ bool fetch_url(const std::string& url, const std::string& to, uint64_t size, int
 
 std::string original_dir(const std::string& temp, const std::string& game_id, std::string* error) {
   std::error_code ec;
-  const fs::path base = temp.empty() ? fs::temp_directory_path(ec) : fs::path(temp);
-  if (base.empty()) return *error = "this computer has no temp folder", std::string();
+  const fs::path base = temp.empty() ? fs::path(temp_folder(error)) : fs::path(temp);
+  if (base.empty()) return std::string();
   const fs::path dir = base / ("rekit-original-" + game_id);
   if (fs::exists(dir, ec) && !fs::exists(dir / kOriginalMark, ec) && !fs::is_empty(dir, ec))
     return *error = dir.string() + " is not the kit's folder, so nothing was written to it", std::string();
@@ -181,8 +183,8 @@ void tidy_original_dir(const std::string& dir) {
   std::error_code ec;
   if (dir.empty() || !fs::exists(fs::path(dir) / kOriginalMark, ec)) return;  // only the kit's own
   for (const auto& e : fs::directory_iterator(dir, ec)) {
-    const std::string n = e.path().filename().string();
-    if (n != kOriginalMark) return;  // something else there: kept, with its mark
+    std::string n;
+    if (!narrow(e.path().filename(), &n) || n != kOriginalMark) return;  // something else there: kept, with its mark
   }
   fs::remove(fs::path(dir) / kOriginalMark, ec);
   fs::remove(dir, ec);

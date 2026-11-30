@@ -8,6 +8,7 @@
 
 #include "rekit/program_record.h"
 #include "rekit/update.h"
+#include "narrow.h"
 
 namespace fs = std::filesystem;
 
@@ -113,7 +114,8 @@ std::string first_stranger(const std::string& dir, const std::string& own, const
   std::error_code ec;
   if (unreadable) *unreadable = false;
   for (auto it = fs::directory_iterator(fs::path(dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-    const std::string n = it->path().filename().string();
+    std::string n;
+    if (!narrow(it->path().filename(), &n)) return kUnnarrowed;  // no kit's or package's name: a stranger
     if (kit_file(n) || std::find(stay.begin(), stay.end(), n) != stay.end()) continue;
     // The package by identity, not by spelling: the program's path may spell it in another case (NTFS, APFS).
     std::error_code same;

@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "rekit/hash.h"
+#include "narrow.h"
 
 namespace fs = std::filesystem;
 
@@ -39,7 +40,9 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
   for (fs::recursive_directory_iterator it(fs::path(root), fs::directory_options::skip_permission_denied, ec), end;
        !ec && it != end; it.increment(ec)) {
     if (!it->is_regular_file(ec) || it->is_symlink(ec)) continue;
-    const std::string rel = fs::relative(it->path(), fs::path(root), ec).generic_string();
+    std::string rel;  // a name outside the code page can't be a record's line: not recorded, so never removed as ours
+    if (!narrow(fs::relative(it->path(), fs::path(root), ec), &rel)) continue;
+    std::replace(rel.begin(), rel.end(), '\\', '/');
     if (ec || rel.empty() || rel == kFilesManifest || rel == std::string(kFilesManifest) + ".part") continue;
     files.push_back(rel);
   }
