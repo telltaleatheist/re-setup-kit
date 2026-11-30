@@ -141,8 +141,8 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
 struct UpdatePrefs {
   bool ask_at_start = true;  // "Check for updates when <game> starts" (DON'T ASK AGAIN unticks it)
   int64_t last_check = 0;    // seconds since 1970, the last start-up check's
-  // The version the last start ran ("1.8.5"; "" before the counts, 2026-11-30): a newer one with no update note is an
-  // update made by hand (start_count). Written by every start's check.
+  // The highest version a start ran ("1.8.5"; "" before the counts, 2026-11-30): a newer one with no update note is an
+  // update made by hand (start_count). Written by a start's check, never lowered (an older copy sharing the folder).
   std::string last_version;
 };
 constexpr const char* kUpdatePrefsName = "rekit-updates.txt";

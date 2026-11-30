@@ -37,9 +37,11 @@ update's path. A dead or silent server costs the game nothing; quitting stops a 
 - **A fresh setup** is one with no files in use before it (`SetupOptions::in_use` empty) that ends with the game's
   files. The kit's setups note it in the user folder (`rekit-first-setup.txt`, `note_first_setup`); a game with a setup
   screen of its own calls `note_first_setup` when that one ends ready. The note is taken once.
-- **The last version** each start ran is kept in `rekit-updates.txt` (`last_version`). An install is counted only when
-  no earlier start was recorded: choosing the game files again, or a copy set up before the counts came, counts nothing.
-  The first start after the counts came records the version and sends nothing.
+- **The highest version** a start ran is kept in `rekit-updates.txt` (`last_version`), never lowered: two copies of
+  different versions sharing one user folder (a Setup copy and an older zip), started in turn, count the newer one's
+  arrival once, and an older copy's start records nothing. An install is counted only when no earlier start was
+  recorded: choosing the game files again, or a copy set up before the counts came, counts nothing. The first start
+  after the counts came records the version and sends nothing.
 - **The launcher's copies.** A copy the launcher installed (its `rebuild-game.txt` above the program) was counted by
   the launcher: no install is counted for it, and no update by hand when that mark's `tag` is this version (the
   launcher's own UPDATE). A newer version put over it by hand still counts.

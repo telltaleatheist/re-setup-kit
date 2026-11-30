@@ -129,7 +129,7 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
 
 // A start's other count (docs/counts.md, start_count): an install (a fresh setup ended ready) or an update made by
 // hand, sent to `catalog_counts` (the start's check's, "" none) or else src.counts_url, when src.counts_on allows;
-// then this version recorded as the last start's (UpdatePrefs::last_version). `noted`: report_finished_update took an
+// then this version recorded when it is newer than UpdatePrefs::last_version (never lowered). `noted`: report_finished_update took an
 // update note (then only the record). Blocking, as report_finished_update; nothing sent in a test run (RE_KIT_TEST).
 // Returns what this start counts (sent or not: the switch, no address).
 StartCount count_start(const UpdateSource& src, const std::string& user_folder, const std::string& catalog_counts, bool noted,

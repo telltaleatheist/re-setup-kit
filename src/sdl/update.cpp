@@ -579,7 +579,9 @@ StartCount count_start(const UpdateSource& src, const std::string& user_folder, 
   const bool first_setup = take_first_setup(user_folder);  // taken whatever comes of it: one fresh setup, one look
   const std::string self = self_path();
   const StartCount c = noted ? StartCount::kNone : start_count(last, version, first_setup, self.empty() ? std::string() : launchers_tag(self));
-  if (last != version && !version.empty()) {  // recorded before the count: a stopped or slow send never counts twice
+  // Recorded before the count (a stopped or slow send never counts twice), and only upward: two copies sharing this
+  // folder, started in turn, count the newer one's arrival once (docs/counts.md).
+  if (!version.empty() && (last.empty() || compare_versions(last, version) < 0)) {
     prefs.last_version = version;
     write_update_prefs(user_folder, prefs);
   }

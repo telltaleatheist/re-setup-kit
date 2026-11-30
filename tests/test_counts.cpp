@@ -77,7 +77,7 @@ TEST(counts_install_sent_once) {
 
 // An older version recorded and no update note: an update by hand, sent once (from the recorded version, via=hand,
 // src=none). With an update note taken this start (the menu's or the launcher's --update, counted by that note) only
-// the record.
+// the record. Two copies of different versions started in turn count the newer one once.
 TEST(counts_hand_update_sent_once) {
   Server site(Server::kAnswer);
   Start s("counts-hand", site.url());
@@ -88,6 +88,18 @@ TEST(counts_hand_update_sent_once) {
   EXPECT(s.last() == "1.2.0" && rekit::sdl::count_start(s.w.src, s.user.string(), "", false) == StartCount::kNone && site.asked().size() == 1);
   s.set_last("1.1.0");
   EXPECT(rekit::sdl::count_start(s.w.src, s.user.string(), "", true) == StartCount::kNone && s.last() == "1.2.0" && site.asked().size() == 1);
+  // Two copies sharing the user folder (a Setup copy and an older zip), started in turn: the newer one's arrival is
+  // counted once; the older one's starts record nothing (the highest version kept), so 1.2.0 never counts again.
+  Start t("counts-alternate", site.url());
+  rekit::sdl::UpdateSource older = t.w.src;
+  older.recipe.tag = "v1.1.0";
+  t.set_last("1.1.0");
+  int hands = 0;
+  for (int i = 0; i < 3; ++i) {
+    hands += rekit::sdl::count_start(t.w.src, t.user.string(), "", false) == StartCount::kHand;
+    EXPECT(rekit::sdl::count_start(older, t.user.string(), "", false) == StartCount::kNone && t.last() == "1.2.0");
+  }
+  EXPECT(hands == 1 && site.asked().size() == 2);
 }
 
 // The catalog's address, when the start's check read one, before the game's own.
