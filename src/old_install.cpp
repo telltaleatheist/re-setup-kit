@@ -136,6 +136,10 @@ OldInstall clear_one(const fs::path& d, const std::string& dir, const OldInstall
   const fs::path record = d / kFilesManifest;
   if (regular(record)) {
     std::ifstream in(record, std::ios::binary);
+    if (!in.is_open()) {  // locked or no rights: never read as empty (that cleared the proof and kept the rest), left whole
+      r.error = std::string("its record, ") + kFilesManifest + ", can't be read; nothing in it was touched";
+      return r;
+    }
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     record_lines(text, &lines, &r.skipped);
   } else {

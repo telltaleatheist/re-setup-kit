@@ -122,6 +122,8 @@ Windows reader. Details the `.iss` pass matches:
 
 - The record is read **line by line**: a line that isn't `<64 hex>  <path>` is skipped and said, never the whole
   record refused; each path goes through `SafeRel` (`\` read as `/`; absolute, a drive or any `..` skipped).
+- A record that is there but **can't be opened** (locked, no rights) leaves the folder whole and is said ("couldn't
+  be cleared: its record ... can't be read"), every start until it reads; never taken as empty, never the table.
 - **The player's folders** (2026-11-29, the lead's guard): a record line, or a known name, whose first part is
   `install/` (always) or a folder the game names as the player's (`OldInstallGame::players`: `mods`, `saves`, ...),
   compared without case, is skipped and said ("in install/, the player's"), its file never removed even when the
@@ -159,6 +161,7 @@ restricted-token normal-user run), with the same expected results:
 | a link in it, or `D` itself a link/junction | link not followed; `D` untouched |
 | a record line leaving the folder (`..\x`, `C:\x`) | line skipped, said |
 | read-only (all-users, standard user) | said, retried next start |
+| record there but unreadable (locked, no rights) | untouched; said |
 | record-less (mw1r 1.0.x, MW3/PM/Remake before their records) with `unins000.*` | files whose sum the table lists for their name gone, an edited one stays; said "by name and sum" |
 
 Breaks: sums ignored (a changed file goes); the Setup proof ignored, or the mark taken as proof (a zip copy cleared); the registry check

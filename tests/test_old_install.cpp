@@ -8,7 +8,15 @@
 #include <iterator>
 #include <string>
 #include <vector>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -254,6 +262,41 @@ TEST(old_install_unwritable_is_said_and_retried) {
   r = run(game_for({o.dir}), own);
   EXPECT(r.size() == 1 && r[0].removed && !fs::exists(o.dir));
 #endif
+}
+
+// A record that is there but can't be read (no rights here; on Windows held open with no sharing, as a scanner's lock):
+// the folder left whole, the uninstaller and the mark too (an empty read once took them and kept the rest), and said;
+// cleared once it reads.
+TEST(old_install_unreadable_record_is_left_and_said) {
+  const fs::path base = root("unreadable"), own = base / "new";
+  Old o{base / "old"};
+  o.make();
+  const fs::path record = o.dir / "rebuild-files.sha256";
+#if defined(_WIN32)
+  HANDLE lock = CreateFileW(record.wstring().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  EXPECT(lock != INVALID_HANDLE_VALUE);
+#else
+  if (geteuid() == 0) {
+    std::printf("  root reads anything: not run\n");
+    return;
+  }
+  chmod(record.c_str(), 0000);
+#endif
+  std::vector<rekit::OldInstall> r = run(game_for({o.dir}), own);
+  EXPECT(r.size() == 1 && !r[0].removed && !r[0].retry && !r[0].by_name && r[0].kept.empty() && rekit::old_install_said(r[0]));
+  if (r.size() == 1)
+    EXPECT(rekit::old_install_words(r[0], "MW1") == "The earlier MW1 folder " + o.dir.string() +
+                                                        " couldn't be cleared: its record, rebuild-files.sha256, can't be read; nothing in it was touched.");
+  for (const std::string& f : o.files) EXPECT(fs::exists(o.dir / f));
+  EXPECT(fs::exists(o.dir / "unins000.dat") && fs::exists(o.dir / "unins000.exe") && fs::exists(o.dir / "rebuild-game-folder.txt"));
+#if defined(_WIN32)
+  if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+#else
+  chmod(record.c_str(), 0644);
+#endif
+  EXPECT(fs::exists(record));
+  r = run(game_for({o.dir}), own);
+  EXPECT(r.size() == 1 && r[0].removed && !fs::exists(o.dir));
 }
 
 // Row 13: a release that wrote no record (mw1r 1.0.0-1.0.2): by name AND sum, from the game's known-files table (every
