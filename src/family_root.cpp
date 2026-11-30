@@ -10,6 +10,7 @@
 
 #include "narrow.h"
 #include "rekit/family_folder.h"
+#include "rekit/portable.h"
 #include "rekit/test_build.h"
 
 #if defined(_WIN32)
@@ -97,11 +98,13 @@ std::string user_data_base() {
 }
 
 std::string family_settings_root() {
+  if (portable().on) return portable().data;  // a portable copy keeps the family's settings and record in its folder
   const std::string base = user_data_base();
   return base.empty() ? std::string() : (fs::path(base) / kFamilyOrg).string();
 }
 
 std::string fallback_data_folder(const std::string& game, const std::string& program_dir, std::string* why) {
+  if (portable().on) return portable().data;
   std::vector<std::string> tried;
   auto made = [&](const fs::path& dir) {
     std::error_code ec;
@@ -198,6 +201,7 @@ bool write_family_root(const FamilyRoot& r, std::string* error) {
 
 namespace test_build {
 const char* (*applications_stand_in)() = nullptr;
+bool (*portable_anywhere)() = nullptr;
 }  // namespace test_build
 
 const char* applications_folder() {

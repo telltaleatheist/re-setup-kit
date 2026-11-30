@@ -536,3 +536,23 @@ TEST(update_setup_script_records_a_setup_that_did_not_finish) {
   }
 }
 #endif
+
+// The player's files beside the program (user-data: a portable copy's, and the fallback folder's) stay with the copy
+// by default: an update neither counts them as foreign nor removes them (2026-11-29). portable.txt ships in the zip.
+TEST(update_sdl_user_data_stays_by_default) {
+  const rekit::sdl::UpdateSource src;
+  EXPECT(std::find(src.stay.begin(), src.stay.end(), "user-data") != src.stay.end());
+  EXPECT(std::find(src.stay.begin(), src.stay.end(), "portable.txt") == src.stay.end());
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-user-data";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "user-data" / "saves");
+  std::ofstream(dir / "game.exe") << "game";
+  std::ofstream(dir / "portable.txt") << "portable";
+  std::string err;
+  EXPECT(rekit::write_manifest(dir.string(), {}, nullptr, &err));
+  std::ofstream(dir / "user-data" / "saves" / "pilot.sav") << "the player's";
+  bool no_manifest = false, unseen = false;
+  EXPECT(rekit::foreign_files(dir.string(), src.stay, 10, &no_manifest, &unseen).empty() && !no_manifest && !unseen);
+  fs::remove_all(dir, ec);
+}

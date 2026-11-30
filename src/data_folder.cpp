@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "rekit/family_folder.h"
+#include "rekit/portable.h"
 #include "narrow.h"
 
 namespace fs = std::filesystem;
@@ -194,6 +195,7 @@ void retarget_config(const std::string& cfg, const std::vector<std::pair<std::st
 }
 
 std::string family_move(const std::string& usual, const Game& game, bool move) {
+  if (portable().on) return usual;  // a portable copy moves no user folder (rekit/portable.h)
   const std::string old = rekit::old_org_folder(usual);
   std::error_code ec;
   if (old.empty() || !fs::is_directory(old, ec)) return usual;

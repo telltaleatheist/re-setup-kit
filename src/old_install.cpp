@@ -8,6 +8,7 @@
 #include <set>
 #include <system_error>
 
+#include "rekit/portable.h"
 #include "narrow.h"
 #include "rekit/files.h"
 #include "rekit/game_folder.h"
@@ -250,6 +251,7 @@ std::vector<fs::path> registered_install_locations(const std::vector<std::string
 }
 
 std::vector<OldInstall> clear_old_installs(const OldInstallGame& game, const std::string& own_dir) {
+  if (portable().on) return {};  // a portable copy touches nothing outside its folder (rekit/portable.h)
   std::vector<std::string> candidates = game.folders;
   if (!game.user_folder.empty()) {
     const ProgramRecord rec = read_program_record(game.user_folder);

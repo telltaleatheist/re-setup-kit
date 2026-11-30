@@ -7,6 +7,10 @@ namespace rekit::test_build {
 // REKIT_APPLICATIONS, or a folder no one can write when it is unset; null in a shipped program.
 extern const char* (*applications_stand_in)();
 
+// Whether portable.txt is read off Windows too (REKIT_PORTABLE_ANY_SYSTEM=1): the Mac checks portable mode
+// (rekit/portable.h); null in a shipped program, where only Windows reads it.
+extern bool (*portable_anywhere)();
+
 }  // namespace rekit::test_build
 
 namespace rekit {
