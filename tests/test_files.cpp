@@ -17,6 +17,15 @@ TEST(files_safe_relative_refuses_paths_that_leave) {
   EXPECT(safe_relative("C:/Windows/x") == "" && safe_relative("c:x") == "");
   EXPECT(safe_relative("../x") == "" && safe_relative("..\\x") == "" && safe_relative("a/../../x") == "");
   EXPECT(safe_relative("a/..") == "" && safe_relative("") == "" && safe_relative("./") == "");
+  // A ':' in any part (a drive anywhere, an NTFS stream) and control characters: refused (2026-11-29).
+  EXPECT(safe_relative("a/c:/x") == "" && safe_relative("data/a.txt:hidden") == "" && safe_relative("x:") == "");
+  EXPECT(safe_relative("a/b\tc") == "" && safe_relative(std::string("a\nb")) == "" && safe_relative("a\x7f") == "");
+  EXPECT(safe_relative("caf\xc3\xa9/\xe6\x97\xa5.txt") == "caf\xc3\xa9/\xe6\x97\xa5.txt");  // UTF-8 names stay
+  // is_safe_relative: already in that form, nothing to tidy.
+  using rekit::is_safe_relative;
+  EXPECT(is_safe_relative("a/b.txt") && is_safe_relative("MechWarrior 3/zbd/reader.zbd"));
+  EXPECT(!is_safe_relative("") && !is_safe_relative("a\\b") && !is_safe_relative("./a") && !is_safe_relative("a//b"));
+  EXPECT(!is_safe_relative("a/") && !is_safe_relative("/a") && !is_safe_relative("../a") && !is_safe_relative("a:b"));
   const std::string base = std::string(REKIT_TEST_TMP) + "/inside";
   fs::create_directories(base);
   EXPECT(rekit::path_inside(base, base + "/a/b") && !rekit::path_inside(base, base) && !rekit::path_inside(base, base + "/../x"));

@@ -28,15 +28,6 @@ bool is_hex64(const std::string& s) {
   return s.size() == 64 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) || (c >= 'a' && c <= 'f'); });
 }
 
-// A relative path with no empty, "." or ".." part and no drive or root: never outside the install.
-bool safe_path(const std::string& p) {
-  if (p.empty() || p.front() == '/' || p.find('\\') != std::string::npos || p.find(':') != std::string::npos) return false;
-  std::istringstream in(p);
-  for (std::string part; std::getline(in, part, '/');)
-    if (part.empty() || part == "." || part == "..") return false;
-  return p.back() != '/';
-}
-
 bool is_link(const fs::path& p) {
   std::error_code ec;
   return fs::is_symlink(fs::symlink_status(p, ec));
@@ -149,7 +140,7 @@ bool parse_source_files(const std::string& text, std::vector<SourceFiles>* out, 
     if (!is_hex64(f.sha256)) return *why = where + ": not a SHA-256", false;
     if (size.empty() || size.size() > 15 || !std::all_of(size.begin(), size.end(), [](unsigned char c) { return std::isdigit(c); }))
       return *why = where + ": not a size", false;
-    if (!safe_path(f.path)) return *why = where + ": not a plain relative path", false;
+    if (!is_safe_relative(f.path)) return *why = where + ": not a plain relative path", false;
     f.size = std::stoull(size);
     got.back().files.push_back(std::move(f));
   }

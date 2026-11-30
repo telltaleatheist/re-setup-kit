@@ -10,9 +10,14 @@
 // kit made (its marker file) or an empty one, never anything else the player named.
 namespace rekit {
 
-// An entry's path made safe to write under a folder ('\\' read as '/', "." parts dropped); "" for an absolute
-// path, a drive, a share, or any ".." part.
+// An entry's path made safe to write under a folder ('\\' read as '/', empty and "." parts dropped); "" for an
+// absolute path, a share, any ".." part, a ':' anywhere (a drive, an NTFS stream "name:x") or a control character.
+// The kit's one rule for a path a record, an archive or a list names (every reader uses it or is_safe_relative).
 std::string safe_relative(const std::string& entry);
+
+// Whether `p` is already safe and in that form: what safe_relative gives back unchanged (no '\\', no empty or "."
+// part, no '/' at either end). For records the kit writes itself, which are never read loosely.
+bool is_safe_relative(const std::string& p);
 
 // Whether `p` resolves to a place inside `base` (links followed); `base` itself is not inside.
 bool path_inside(const std::string& base, const std::string& p);

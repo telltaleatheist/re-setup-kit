@@ -86,7 +86,7 @@ bool parse_manifest(const std::string& text, std::vector<ManifestEntry>* out) {
     // "<hex>  <path>" (sha256sum's text mode) or "<hex> *<path>" (its binary mode)
     if (line.size() < 67 || line[64] != ' ' || (line[65] != ' ' && line[65] != '*')) return out->clear(), false;
     const std::string sum = line.substr(0, 64), path = line.substr(66);
-    if (!hex64(sum) || safe_relative(path) != path) return out->clear(), false;
+    if (!hex64(sum) || !is_safe_relative(path)) return out->clear(), false;
     out->push_back({lower(sum), path});
   }
   return true;

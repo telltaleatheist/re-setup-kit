@@ -294,7 +294,7 @@ bool parse_known_files(const std::string& text, std::vector<ManifestEntry>* out,
     bool ok = line.size() >= 67 && line[64] == ' ' && (line[65] == ' ' || line[65] == '*');
     for (size_t i = 0; ok && i < 64; ++i) ok = std::isxdigit(static_cast<unsigned char>(line[i])) != 0;
     const std::string name = ok ? line.substr(66) : std::string();
-    if (!ok || safe_relative(name) != name) {
+    if (!ok || !is_safe_relative(name)) {
       out->clear();
       *why = "line " + std::to_string(number) + ": " + (ok ? "not a plain relative name" : "not \"<sha256>  <name>\"");
       return false;

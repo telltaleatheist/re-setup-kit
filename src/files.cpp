@@ -25,7 +25,9 @@ std::string safe_relative(const std::string& entry) {
   size_t at = 0;
   std::string p = entry;
   std::replace(p.begin(), p.end(), '\\', '/');
-  if (p.empty() || p[0] == '/' || (p.size() >= 2 && p[1] == ':')) return "";  // absolute, a drive, a share
+  if (p.empty() || p[0] == '/') return "";  // absolute, a share
+  for (const char c : p)  // a drive or a stream (':'), a control character: never a file we write
+    if (c == ':' || static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return "";
   while (at <= p.size()) {
     const size_t end = std::min(p.find('/', at), p.size());
     const std::string part = p.substr(at, end - at);
@@ -36,6 +38,8 @@ std::string safe_relative(const std::string& entry) {
   }
   return out;
 }
+
+bool is_safe_relative(const std::string& p) { return !p.empty() && safe_relative(p) == p; }
 
 bool path_inside(const std::string& base, const std::string& p) {
   std::error_code ec;
