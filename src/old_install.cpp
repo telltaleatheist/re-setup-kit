@@ -136,6 +136,10 @@ OldInstall clear_one(const fs::path& d, const std::string& dir, const OldInstall
   const fs::path record = d / kFilesManifest;
   if (regular(record)) {
     std::ifstream in(record, std::ios::binary);
+    if (!in.is_open()) {  // locked or no rights: never read as empty (that cleared the proof and kept the rest), left whole
+      r.error = std::string("its record, ") + kFilesManifest + ", can't be read; nothing in it was touched";
+      return r;
+    }
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     record_lines(text, &lines, &r.skipped);
   } else {
@@ -335,10 +339,11 @@ std::string old_install_note(const std::string& user_folder, const std::vector<O
     }
   }
   std::string words;
-  std::vector<std::string> retries;
+  std::vector<std::string> retries;  // each folder left to wait (a retry, or an error such as an unreadable record)
   for (const OldInstall& r : results) {
-    if (r.retry) retries.push_back(r.dir);
-    if (!old_install_said(r) || (r.retry && said.count(r.dir))) continue;
+    const bool waits = !r.removed && (r.retry || !r.error.empty());
+    if (waits) retries.push_back(r.dir);
+    if (!old_install_said(r) || (waits && said.count(r.dir))) continue;
     words += (words.empty() ? "" : " ") + old_install_words(r, title);
   }
   if (!file.empty()) {
