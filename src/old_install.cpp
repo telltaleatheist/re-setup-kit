@@ -339,10 +339,11 @@ std::string old_install_note(const std::string& user_folder, const std::vector<O
     }
   }
   std::string words;
-  std::vector<std::string> retries;
+  std::vector<std::string> retries;  // each folder left to wait (a retry, or an error such as an unreadable record)
   for (const OldInstall& r : results) {
-    if (r.retry) retries.push_back(r.dir);
-    if (!old_install_said(r) || (r.retry && said.count(r.dir))) continue;
+    const bool waits = !r.removed && (r.retry || !r.error.empty());
+    if (waits) retries.push_back(r.dir);
+    if (!old_install_said(r) || (waits && said.count(r.dir))) continue;
     words += (words.empty() ? "" : " ") + old_install_words(r, title);
   }
   if (!file.empty()) {

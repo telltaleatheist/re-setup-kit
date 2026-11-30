@@ -54,12 +54,13 @@ std::string old_install_words(const OldInstall& r, const std::string& title);
 // The log's line: the words, and how (by name; the lines skipped).
 std::string old_install_log(const OldInstall& r, const std::string& title);
 
-// Where a retry already said is kept, in the game's user folder: one folder a line.
+// Where a retry (or an error) already said is kept, in the game's user folder: one folder a line.
 inline constexpr const char* kOldInstallsSaid = "rekit-old-installs.txt";
 // The game's start note (MenuHooks::start_note) for this start's results: the words of each one the screen speaks for
-// (old_install_said), together; "" for none. A retry is said once: kOldInstallsSaid keeps it, so later starts retry
-// quietly; a folder there that is no retry this time (cleared, gone) leaves it, and the file goes when empty. No
-// `user_folder`: nothing kept, a retry said each start. Portable mode skips the helper, so the file is never made.
+// (old_install_said), together; "" for none. A folder left waiting, a retry or one with an `error` (an unreadable
+// record), is said once: kOldInstallsSaid keeps it, so later starts try again quietly (the log says each one); a
+// folder there that waits no more this time (cleared, gone) leaves it, and the file goes when empty. No
+// `user_folder`: nothing kept, said each start. Portable mode skips the helper, so the file is never made.
 std::string old_install_note(const std::string& user_folder, const std::vector<OldInstall>& results, const std::string& title);
 
 // A game's known-files table (OldInstallGame::known_files): sha256sum's lines, "<64 hex>  <name>" (or " *<name>"), a

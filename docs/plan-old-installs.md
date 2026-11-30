@@ -123,7 +123,8 @@ Windows reader. Details the `.iss` pass matches:
 - The record is read **line by line**: a line that isn't `<64 hex>  <path>` is skipped and said, never the whole
   record refused; each path goes through `SafeRel` (`\` read as `/`; absolute, a drive or any `..` skipped).
 - A record that is there but **can't be opened** (locked, no rights) leaves the folder whole and is said ("couldn't
-  be cleared: its record ... can't be read"), every start until it reads; never taken as empty, never the table.
+  be cleared: its record ... can't be read"), once on the screen as a retry is (the said-file) and in the log every
+  start until it reads; never taken as empty, never the table.
 - **The player's folders** (2026-11-29, the lead's guard): a record line, or a known name, whose first part is
   `install/` (always) or a folder the game names as the player's (`OldInstallGame::players`: `mods`, `saves`, ...),
   compared without case, is skipped and said ("in install/, the player's"), its file never removed even when the

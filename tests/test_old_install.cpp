@@ -265,8 +265,8 @@ TEST(old_install_unwritable_is_said_and_retried) {
 }
 
 // A record that is there but can't be read (no rights here; on Windows held open with no sharing, as a scanner's lock):
-// the folder left whole, the uninstaller and the mark too (an empty read once took them and kept the rest), and said;
-// cleared once it reads.
+// the folder left whole, the uninstaller and the mark too (an empty read once took them and kept the rest), said once
+// on the screen and in the log each start; cleared once it reads, and forgotten.
 TEST(old_install_unreadable_record_is_left_and_said) {
   const fs::path base = root("unreadable"), own = base / "new";
   Old o{base / "old"};
@@ -289,6 +289,12 @@ TEST(old_install_unreadable_record_is_left_and_said) {
                                                         " couldn't be cleared: its record, rebuild-files.sha256, can't be read; nothing in it was touched.");
   for (const std::string& f : o.files) EXPECT(fs::exists(o.dir / f));
   EXPECT(fs::exists(o.dir / "unins000.dat") && fs::exists(o.dir / "unins000.exe") && fs::exists(o.dir / "rebuild-game-folder.txt"));
+  // Said once on the screen (kOldInstallsSaid), the log's line every start.
+  const fs::path user = base / "user";
+  EXPECT(rekit::old_install_note(user.string(), r, "MW1") == rekit::old_install_words(r[0], "MW1"));
+  const std::vector<rekit::OldInstall> again = run(game_for({o.dir}), own);
+  EXPECT(again.size() == 1 && !again[0].error.empty() && rekit::old_install_note(user.string(), again, "MW1").empty());
+  if (again.size() == 1) EXPECT(rekit::old_install_log(again[0], "MW1").find("can't be read") != std::string::npos);
 #if defined(_WIN32)
   if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
 #else
@@ -297,6 +303,7 @@ TEST(old_install_unreadable_record_is_left_and_said) {
   EXPECT(fs::exists(record));
   r = run(game_for({o.dir}), own);
   EXPECT(r.size() == 1 && r[0].removed && !fs::exists(o.dir));
+  EXPECT(rekit::old_install_note(user.string(), r, "MW1").empty() && !fs::exists(user / rekit::kOldInstallsSaid));
 }
 
 // Row 13: a release that wrote no record (mw1r 1.0.0-1.0.2): by name AND sum, from the game's known-files table (every
