@@ -1713,7 +1713,7 @@ bool relaunch_for_setup(const std::vector<std::string>& args) {
     SDL_SetEnvironmentVariable(env, kSetupAfterVariable, std::to_string(this_process_id()).c_str(), true);
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
   }
-  SDL_Process* p = SDL_CreateProcessWithProperties(props);
+  SDL_Process* p = create_process(props);  // child.h: inherits none of the game's files
   SDL_DestroyProperties(props);
   if (env) SDL_DestroyEnvironment(env);
   if (!p) return false;

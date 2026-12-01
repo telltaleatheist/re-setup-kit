@@ -1,5 +1,6 @@
 #include "rekit/sdl/setup_original.h"
 #include "rekit/files.h"
+#include "rekit/sdl/child.h"
 #include "../narrow.h"
 
 #include <SDL3/SDL.h>
@@ -98,7 +99,7 @@ bool fetch_url(const std::string& url, const std::string& to, uint64_t size, int
     // A GUI build: no console window for curl (child.h; its exit code then reads 0, so the file is what is judged).
     if (!GetConsoleWindow()) SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
 #endif
-    SDL_Process* p = SDL_CreateProcessWithProperties(props);
+    SDL_Process* p = rekit::sdl::create_process(props);  // child.h: inherits none of the game's files
     SDL_DestroyProperties(props);
     if (!p) return *said = std::string("curl could not be started (") + SDL_GetError() + ")", -1;
     int code = -1;

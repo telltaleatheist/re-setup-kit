@@ -1,6 +1,9 @@
 #include "rekit/sdl/child.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <mutex>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -18,20 +21,72 @@
 
 namespace rekit::sdl {
 
-SDL_Process* start_child(const char* const* args) {
+namespace {
+std::mutex g_starting;  // create_process: one start at a time, so no other start's pipes are cleared mid-start
+
 #if defined(_WIN32)
-  if (!GetConsoleWindow()) {
-    const SDL_PropertiesID p = SDL_CreateProperties();
-    SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
-    SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
-    SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
-    SDL_SetBooleanProperty(p, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
-    SDL_Process* proc = SDL_CreateProcessWithProperties(p);
-    SDL_DestroyProperties(p);
-    return proc;
-  }
+// NtQueryInformationProcess's ProcessHandleInformation (Windows 8 and later): this process's handle table.
+struct HandleEntry {
+  HANDLE value;
+  ULONG_PTR handle_count, pointer_count;
+  ULONG granted_access, object_type_index, attributes, reserved;
+};
+struct HandleSnapshot {
+  ULONG_PTR count, reserved;
+  HandleEntry handles[1];
+};
+using QueryProcess = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+constexpr ULONG kProcessHandleInformation = 51;
+constexpr ULONG kObjInherit = 0x2;
+constexpr LONG kInfoLengthMismatch = static_cast<LONG>(0xC0000004L);
 #endif
-  return SDL_CreateProcess(args, true);
+}  // namespace
+
+int stop_inheriting() {
+#if defined(_WIN32)
+  static const auto query = reinterpret_cast<QueryProcess>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess")));
+  if (!query) return -1;
+  std::vector<ULONG_PTR> buf(8192);  // grown while the table doesn't fit
+  for (int tries = 0; tries < 8; ++tries) {
+    const ULONG bytes = static_cast<ULONG>(buf.size() * sizeof(ULONG_PTR));
+    ULONG need = 0;
+    const LONG st = query(GetCurrentProcess(), kProcessHandleInformation, buf.data(), bytes, &need);
+    if (st == kInfoLengthMismatch) {
+      buf.resize((std::max<size_t>(need, bytes) * 2) / sizeof(ULONG_PTR) + 1);
+      continue;
+    }
+    if (st < 0) return -1;
+    const auto* s = reinterpret_cast<const HandleSnapshot*>(buf.data());
+    int cleared = 0;
+    for (ULONG_PTR i = 0; i < s->count; ++i)
+      if ((s->handles[i].attributes & kObjInherit) && SetHandleInformation(s->handles[i].value, HANDLE_FLAG_INHERIT, 0))
+        ++cleared;
+    return cleared;
+  }
+  return -1;
+#else
+  return 0;
+#endif
+}
+
+SDL_Process* create_process(SDL_PropertiesID props) {
+  std::lock_guard<std::mutex> one(g_starting);
+  stop_inheriting();
+  return SDL_CreateProcessWithProperties(props);
+}
+
+SDL_Process* start_child(const char* const* args) {
+  const SDL_PropertiesID p = SDL_CreateProperties();  // SDL_CreateProcess(args, true)
+  SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
+  SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+#if defined(_WIN32)
+  if (!GetConsoleWindow()) SDL_SetBooleanProperty(p, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+#endif
+  SDL_Process* proc = create_process(p);
+  SDL_DestroyProperties(p);
+  return proc;
 }
 
 size_t read_child(SDL_IOStream* io, void* buf, size_t n) {

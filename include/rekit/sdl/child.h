@@ -10,6 +10,18 @@
 
 namespace rekit::sdl {
 
+// Every child process the kit (and a program using it) starts, in place of SDL_CreateProcessWithProperties. On Windows
+// SDL starts each child inheriting every inheritable handle the program has open (bInheritHandles, no handle list), and
+// a file opened the C runtime's way (fopen, std::ofstream) is inheritable: the child then holds that file (a log, a
+// file being written) for its whole life, so it can't be moved or deleted while the child runs. Here the inherit flag
+// is first cleared on every handle the program holds; the pipes and redirects SDL makes for the child are made inside
+// the start, so the child still gets those and nothing else. Starts are one at a time. Elsewhere: SDL's start as is.
+SDL_Process* create_process(SDL_PropertiesID props);
+
+// On Windows: clears the inherit flag on every handle this program holds; how many were cleared (-1: the handles
+// could not be listed). create_process does this before each start. Elsewhere 0.
+int stop_inheriting();
+
 SDL_Process* start_child(const char* const* args);
 
 // A child's output, read as it comes: SDL's process pipes are non-blocking, so a read with nothing there yet returns
