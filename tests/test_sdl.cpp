@@ -1,12 +1,24 @@
 // The SDL layer (rekit/sdl): no picker in an unattended run; a helper's whole output read through its pipe; a child
-// holds none of the program's files (Windows).
+// holds none of the program's files, yet still writes to the program's own log (Windows).
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include "check.h"
 #include "rekit/sdl/child.h"
 #include "rekit/sdl/pickers.h"
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 TEST(sdl_no_picker_opens_unattended) {
   int opened = 0, cancelled = 0;
@@ -61,6 +73,45 @@ TEST(sdl_child_holds_none_of_the_programs_files) {
   SDL_KillProcess(p, true);
   SDL_WaitProcess(p, true, &code);
   SDL_DestroyProcess(p);
+}
+
+// A child started with SDL's default stdio writes to the program's own stderr even when that is a log file whose
+// handle the sweep made non-inheritable (a game's or the launcher's log, put there by _wfreopen): SDL hands the child a
+// fresh inheritable copy of each std handle, made inside the start. The --setup and --status children's errors reach
+// the parent's log this way.
+TEST(sdl_child_still_writes_to_the_programs_log) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "sdl" / "child-log";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  const fs::path file = dir / "program.log";
+  SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};  // inheritable, as _wfreopen's
+  HANDLE log = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  EXPECT(log != INVALID_HANDLE_VALUE);
+  if (log == INVALID_HANDLE_VALUE) return;
+  const HANDLE was = GetStdHandle(STD_ERROR_HANDLE);
+  SetStdHandle(STD_ERROR_HANDLE, log);
+  const char* args[] = {"C:\\Windows\\System32\\cmd.exe", "/d", "/c", "echo from the child 1>&2", nullptr};
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_Process* p = rekit::sdl::create_process(props);  // stderr: SDL's default, the program's
+  SDL_DestroyProperties(props);
+  SetStdHandle(STD_ERROR_HANDLE, was);
+  DWORD flags = 0;
+  const bool swept = GetHandleInformation(log, &flags) && !(flags & HANDLE_FLAG_INHERIT);
+  int code = -1;
+  if (p) SDL_WaitProcess(p, true, &code), SDL_DestroyProcess(p);
+  CloseHandle(log);
+  std::ifstream in(file, std::ios::binary);
+  const std::string said((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT(p != nullptr && code == 0);
+  EXPECT(swept);
+  EXPECT(said.find("from the child") != std::string::npos);
+  if (said.find("from the child") == std::string::npos) std::printf("  the log: \"%s\"\n", said.c_str());
 }
 #endif
 
