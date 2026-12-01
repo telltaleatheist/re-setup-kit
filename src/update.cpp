@@ -609,6 +609,15 @@ std::string wait_for(unsigned long pid) {
   return "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\ncd /d \"%~dp0\"\r\nset /a tries=0\r\n:wait\r\ntasklist /FI \"PID eq " + p + "\" /NH 2>nul | find \" " + p +
          " \" >nul || goto gone\r\nset /a tries+=1\r\nif %tries% GEQ 120 goto gone\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:gone\r\n";
 }
+// `call :mv "from" "to"`: a move tried again while a file in it is held (a scanner reading what the update just wrote
+// keeps it from moving for a moment, 2026-12-01), each failed try noted beside the script (kUpdateRetriesName: by its
+// name alone, as the script works in its own folder and %0 is the label here). After the script's last line, which ends
+// it: reached only by call.
+std::string move_routine() {
+  return std::string(":mv\r\nset /a n=0\r\n:mvtry\r\nmove %1 %2 >nul 2>nul && exit /b 0\r\nset /a n+=1\r\necho move %~nx1: try %n% failed>> \"") +
+         kUpdateRetriesName + "\"\r\nif %n% GEQ " + std::to_string(kHelperMoveTries) +
+         " exit /b 1\r\nset /a w=n/3+2\r\nping -n %w% 127.0.0.1 >nul\r\ngoto mvtry\r\n";
+}
 // The game started again in its own folder, as Explorer and its shortcuts start it.
 std::string finish(const std::string& restart) {
   const size_t slash = restart.find_last_of("\\/");
@@ -641,17 +650,18 @@ std::string windows_folder_script(const std::string& fresh, const std::string& t
   std::string carry, back;  // what stays: into the new copy first, back into the old on a failure
   for (const std::string& n : names) {
     const std::string in = "\"" + target + "\\" + n + "\"", out = "\"" + fresh + "\\" + n + "\"";
-    carry += "if exist " + in + " move " + in + " " + out + " >nul || goto back\r\n";
-    back += "if exist " + out + " if not exist " + in + " move " + out + " " + in + " >nul\r\n";
+    carry += "if exist " + in + " call :mv " + in + " " + out + " || goto back\r\n";
+    back += "if exist " + out + " if not exist " + in + " call :mv " + out + " " + in + "\r\n";
   }
   // Never a silent skip (2026-11-28: a .old left behind made every later update do nothing while the game restarted as
   // if updated): a .old still there, or a move that fails, takes the failure path, which leaves the reason beside the
   // script for the next start (kUpdateFailedName). The game clears its own .old before writing this (clear_stale_old).
-  return wait_for(pid) + "if exist \"" + old + "\" goto back\r\n" + carry + "move \"" + target + "\" \"" + old +
-         "\" >nul || goto back\r\nmove \"" + fresh + "\" \"" + target + "\" >nul || (move \"" + old + "\" \"" + target +
-         "\" >nul & goto back)\r\nrd /s /q \"" + old + "\"\r\ngoto keep\r\n:back\r\n" + back +
+  // Each move waits out a held file (move_routine) before it counts as failed.
+  return wait_for(pid) + "if exist \"" + old + "\" goto back\r\n" + carry + "call :mv \"" + target + "\" \"" + old +
+         "\" || goto back\r\ncall :mv \"" + fresh + "\" \"" + target + "\" || (call :mv \"" + old + "\" \"" + target +
+         "\" & goto back)\r\nrd /s /q \"" + old + "\"\r\ngoto keep\r\n:back\r\n" + back +
          "echo The update was not put in place: the old copy could not be moved aside or replaced.> \"%~dp0" + kUpdateFailedName +
-         "\"\r\n:keep\r\n" + finish(restart);
+         "\"\r\n:keep\r\n" + finish(restart) + move_routine();
 }
 
 std::vector<std::string> posix_restart_command(unsigned long pid, const std::vector<std::string>& restart) {

@@ -55,6 +55,7 @@ int serve_update(const UpdateSource& given, InstallKind kind, const std::string&
   const std::string dir = update_dir(src.temp, src.recipe.key, &error);
   if (dir.empty()) return fail("The update can't be downloaded: " + error + ".");
   if (fs::remove(fs::path(dir) / kUpdateFailedName, ec)) log("an earlier update's failure note cleared");  // a new try
+  fs::remove(fs::path(dir) / kUpdateRetriesName, ec);
   if (const std::string why = update_blocked(src, kind); !why.empty()) return fail(why);
   const auto stop = watch_cancel();
   const auto cancelled = [&]() {

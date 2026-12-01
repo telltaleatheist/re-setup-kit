@@ -420,6 +420,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       }
       if (script.empty()) return r.words = "This copy's path has a character the updater can't carry (% or \").", r;
       const fs::path cmd_file = fs::path(dir) / kUpdateScriptName;
+      fs::remove(fs::path(dir) / kUpdateRetriesName, ec);  // an earlier try's, never this one's
       std::ofstream(cmd_file, std::ios::binary | std::ios::trunc) << script;
       const char* root = SDL_getenv("SystemRoot");
       const std::string cmd = std::string(root && *root ? root : "C:\\Windows") + "\\System32\\cmd.exe";  // SDL's UTF-8
@@ -540,12 +541,41 @@ void send_count(const UpdateSource& src, const std::string& url, const std::func
 bool counts_allowed(const UpdateSource& src) { return !src.counts_on || src.counts_on(); }
 }  // namespace
 
+namespace {
+// The folder helper's waits on held files (kUpdateRetriesName), into the update log once, finished or not: a scanner
+// slow enough to need them shows in players' logs.
+void log_helper_waits(const UpdateSource& src, const std::string& user_folder) {
+  std::string error;
+  const std::string dir = update_dir(src.temp, src.recipe.key, &error);
+  if (dir.empty()) return;
+  const fs::path p = fs::path(dir) / kUpdateRetriesName;
+  std::vector<std::string> tries;
+  {
+    std::ifstream f(p, std::ios::binary);
+    for (std::string line; f && std::getline(f, line);) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      if (!line.empty()) tries.push_back(line);
+    }
+  }
+  if (!tries.empty()) {
+    std::string said = "the helper waited on held files, " + std::to_string(tries.size()) + (tries.size() == 1 ? " try" : " tries") +
+                       " failed: " + tries.front();
+    if (tries.size() > 1) said += (tries.size() > 2 ? " ... " : "; ") + tries.back();
+    std::printf("rekit: update: %s\n", said.c_str());
+    append_update_log(user_folder, said);
+  }
+  std::error_code ec;
+  fs::remove(p, ec);
+}
+}  // namespace
+
 std::string report_finished_update(const UpdateSource& src, const std::string& user_folder, const std::function<bool()>& go_on,
                                    std::string* finished, bool* noted) {
   if (noted) *noted = false;
   UpdateNote n;
   if (!take_update_note(user_folder, &n)) return {};
   if (noted) *noted = true;
+  log_helper_waits(src, user_folder);
   const int got_there = compare_versions(n.to, version_number(src.recipe.tag));
   if (got_there > 0) {  // still the older program: the update did not finish (not counted); the helper's reason, logged
     append_update_log(user_folder, "did not finish: " + n.from + " to " + n.to + " (this is " + version_number(src.recipe.tag) + ")");

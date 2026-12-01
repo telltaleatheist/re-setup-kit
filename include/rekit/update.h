@@ -216,6 +216,11 @@ bool extract_appimage(const std::string& file, const std::string& to, const std:
 inline constexpr const char* kUpdateFailedName = "rekit-update-failed.txt";
 // The Windows helper's script, in the same folder; it removes itself last, whatever happened (finished or not).
 inline constexpr const char* kUpdateScriptName = "rekit-update.cmd";
+// The folder helper's moves that found a file held (a scanner reading what the update just wrote, 2026-12-01): one line
+// per failed try ("move <name>: try N failed"), beside the script. The next start logs them and removes the file.
+inline constexpr const char* kUpdateRetriesName = "rekit-update-retries.txt";
+// Each move of the folder helper: tried this many times, waiting 1, 1, 2, 2, 2, 3 s between (about 11 s in all).
+inline constexpr int kHelperMoveTries = 7;
 // The Setup script's failure path (2026-11-28, G3): a Setup that ends with any code but 0 (a declined permission prompt,
 // a cancel, a failure) leaves "setup <code> all|user" in that file, read by update_failed_words for the player.
 // `dir`: the Setup's /DIR (an old-default copy moving into the family folder; "" the registered folder).

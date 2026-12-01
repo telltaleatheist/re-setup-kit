@@ -21,11 +21,13 @@
 #define UPD_FILENO fileno
 #endif
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -533,7 +535,83 @@ TEST(update_failed_words_for_each_note) {
   EXPECT(rekit::sdl::update_failed_words(w.src, &detail) == "The update was canceled." && detail == "setup 2 user" && fs::exists(note));
 }
 
+// The folder helper's waits on held files (kUpdateRetriesName, 2026-12-01): logged once by the next start, finished or
+// not, then gone; a start with none logs nothing of them.
+TEST(update_helper_waits_logged_once) {
+  World w("helper-waits", "Demo-{tag}.AppImage", "x");
+  std::string error;  // the kit's own folder, as the update that wrote the script made it
+  const fs::path user = w.root / "user", waits = fs::path(rekit::sdl::update_dir(w.src.temp, "demo", &error)) / rekit::kUpdateRetriesName;
+  UpdateSource after = w.src;
+  after.recipe.tag = "v1.4.0";
+  put(waits, "move Demo: try 1 failed\r\nmove Demo: try 2 failed\r\nmove Demo: try 3 failed\r\n");
+  rekit::write_update_note(user.string(), {"1.2.0", "1.4.0", "", false});
+  rekit::sdl::report_finished_update(after, user.string());
+  const std::string log = read(user / rekit::kUpdateLogName);
+  std::printf("  log: %s", log.c_str());
+  EXPECT(log.find("the helper waited on held files, 3 tries failed: move Demo: try 1 failed ... move Demo: try 3 failed\n") !=
+             std::string::npos && log.find("finished 1.2.0 to 1.4.0") != std::string::npos && !fs::exists(waits));
+  rekit::write_update_note(user.string(), {"1.4.0", "1.5.0", "", false});  // not finished: still logged, once
+  put(waits, "move Demo.new: try 1 failed\r\n");
+  rekit::sdl::report_finished_update(after, user.string());
+  rekit::sdl::report_finished_update(after, user.string());
+  const std::string log2 = read(user / rekit::kUpdateLogName);
+  EXPECT(log2.find("held files, 1 try failed: move Demo.new: try 1 failed\n") != std::string::npos &&
+         log2.find("held files, 1 try") == log2.rfind("held files, 1 try") && !fs::exists(waits));
+}
+
 #if defined(_WIN32)
+// The folder helper run for real (2026-12-01, release gate W6): a file of the copy held for a moment, as a scanner holds
+// what an update just wrote, is waited out with each failed try noted; held past the limit, the update is undone whole
+// (what stays back in the old copy, the new one left beside it) and the failure said. A handle without
+// FILE_SHARE_DELETE keeps the folder it is in from moving.
+TEST(update_folder_script_waits_out_a_held_file) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-sdl" / "folder-script";
+  const auto u8s = [](const fs::path& p) {
+    const std::u8string t = p.u8string();
+    return std::string(t.begin(), t.end());
+  };
+  for (const auto& [hold_ms, swaps] : {std::pair<int, bool>{3000, true}, {20000, false}}) {
+    fs::remove_all(dir);
+    const fs::path game = dir / "Demo", fresh = dir / "Demo.new", helper = dir / "temp";
+    put(game / "demo.exe", "old"), put(game / "user-data" / "save.sav", "progress"), put(fresh / "demo.exe", "new");
+    fs::create_directories(helper);
+    const fs::path script = helper / rekit::kUpdateScriptName, note = helper / rekit::kUpdateFailedName,
+                   waits = helper / rekit::kUpdateRetriesName;
+    // pid 3: never a process's (Windows' ids are multiples of 4), so the script does not wait.
+    std::ofstream(script, std::ios::binary) << rekit::windows_folder_script(u8s(fresh), u8s(game), 3, "", {"user-data"});
+    HANDLE held = CreateFileW((game / "demo.exe").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    EXPECT(held != INVALID_HANDLE_VALUE);
+    std::thread let_go([held, ms = hold_ms] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+      CloseHandle(held);
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::string cmd_script = u8s(script);
+    const char* argv[] = {"C:\\Windows\\System32\\cmd.exe", "/d", "/c", cmd_script.c_str(), nullptr};
+    SDL_Process* p = SDL_CreateProcess(argv, false);
+    int exit = -1;
+    EXPECT(p && SDL_WaitProcess(p, true, &exit));
+    if (p) SDL_DestroyProcess(p);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    let_go.join();
+    const std::string tries = read(waits);
+    size_t n = 0;
+    for (size_t at = tries.find("move Demo: try "); at != std::string::npos; at = tries.find("move Demo: try ", at + 1)) ++n;
+    std::printf("  held %d ms: the script took %.1f s, %zu failed tries noted, %s\n", hold_ms, secs, n,
+                fs::exists(note) ? "the failure noted" : "no failure note");
+    if (swaps)
+      EXPECT(read(game / "demo.exe") == "new" && read(game / "user-data" / "save.sav") == "progress" && !fs::exists(fresh) &&
+             !fs::exists(dir / "Demo.old") && !fs::exists(note) && n >= 1 && n < rekit::kHelperMoveTries);
+    else
+      EXPECT(read(game / "demo.exe") == "old" && read(game / "user-data" / "save.sav") == "progress" &&
+             read(fresh / "demo.exe") == "new" && !fs::exists(fresh / "user-data") && !fs::exists(dir / "Demo.old") &&
+             fs::exists(note) && n == static_cast<size_t>(rekit::kHelperMoveTries) && secs > 9 && secs < 16);
+    EXPECT(!fs::exists(script));  // removed last, whatever happened
+  }
+  fs::remove_all(dir);
+}
+
 // The Setup script's failure path, run for real with a stand-in Setup (this program, copied, ending with the code
 // asked for): a non-zero end (a declined permission prompt ends the Setup so) leaves "setup <code> <scope>" beside the
 // script; a Setup that ends well leaves nothing.
