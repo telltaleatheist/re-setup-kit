@@ -188,6 +188,41 @@ TEST(update_sdl_install_folder) {
   EXPECT(r.quit && read(game / "demo") == "new" && read(game / "data" / "b.txt") == "b" && !fs::exists(game / "data" / "a.txt"));
   EXPECT(r.backup.empty() && !fs::exists(fs::path(dir) / "unpacked"));
 }
+
+// A whole in-game update of a folder copy and portable.txt (2026-11-30): the copy keeps what it had. A -portable zip
+// (marked) into a copy without the file leaves it without; into a portable copy, the copy's own text stays; the usual
+// zip (unmarked) into a portable copy keeps it portable, its user-data with it. The file the record never lists
+// doesn't stop the update.
+TEST(update_sdl_folder_keeps_the_portable_mark) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  struct Case { const char* name; bool copy_marked, zip_marked; };
+  for (const Case& c : {Case{"marked-into-unmarked", false, true}, Case{"marked-into-marked", true, true},
+                        Case{"usual-into-marked", true, false}}) {
+    Files zip = {{"Demo-v1.4.0/demo", "new"}};
+    if (c.zip_marked) zip["Demo-v1.4.0/portable.txt"] = "the zip's";
+    World w(std::string("portable-") + c.name, "Demo-{tag}-linux.zip", write_archive("zip", zip));
+    const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
+    put(game / "demo", "old");
+    std::string werr;
+    EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &werr));  // the record, made before the mark (as packaged)
+    std::string save;  // every byte value, so a save comes through byte for byte
+    for (int i = 0; i < 512; ++i) save.push_back(static_cast<char>(i & 0xff));
+    if (c.copy_marked) put(game / "portable.txt", "mine"), put(game / "user-data" / "pilots" / "pilot.sav", save);
+    w.src.target = game.string(), w.src.marker = "demo";
+    EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).empty());
+    std::string counts, error, file;
+    bool github = false, cancelled = false;
+    const UpdateCheck u = rekit::sdl::check_update(w.src, &counts, nullptr);
+    const std::string dir = rekit::sdl::update_dir(w.src.temp, "demo", &error);
+    EXPECT(rekit::sdl::download_update(w.src, u, dir, nullptr, &file, &github, &error, &cancelled));
+    const rekit::sdl::UpdateInstall r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, u.tag, counts);
+    const bool marked = fs::exists(game / "portable.txt");
+    std::printf("  %s: %s; portable.txt %s\n", c.name, r.words.c_str(), marked ? read(game / "portable.txt").c_str() : "none");
+    EXPECT(r.quit && read(game / "demo") == "new" && marked == c.copy_marked);
+    if (c.copy_marked) EXPECT(read(game / "portable.txt") == "mine" && read(game / "user-data" / "pilots" / "pilot.sav") == save);
+  }
+}
 #endif
 #endif
 

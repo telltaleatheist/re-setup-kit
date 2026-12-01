@@ -129,7 +129,7 @@ std::vector<std::string> clear_stale_old(const std::string& target, const std::s
 // it checked nothing, and a package unpacked flat into Downloads or the Desktop would have had that folder moved aside
 // and removed). Up to `most` files under `folder` (relative, '/') that are not the game's: not named by its
 // rebuild-files.sha256, not under a `stay` entry, and not the kit's own (the manifest, a top-level rekit-*.txt, the
-// game-folder and games-folder marks and the launcher's rebuild-game.txt, .DS_Store anywhere). Links are skipped (the manifest leaves
+// game-folder and games-folder marks, the launcher's rebuild-game.txt and portable.txt, .DS_Store anywhere). Links are skipped (the manifest leaves
 // them out). `no_manifest` set when the folder has no readable manifest (then nothing can be judged ours); `unseen` set
 // when part of it couldn't be read (a subfolder this user can't open): either one means the update is refused.
 std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest,
@@ -184,6 +184,12 @@ bool take_first_setup(const std::string& user_folder);
 bool github_home(const std::string& key);
 std::string update_count_url(const std::string& base, const std::string& game, const std::string& from, const std::string& to,
                              bool github, const std::string& agent);
+
+// An update's unpacked copy `fresh` keeps what `target` had for portable mode (rekit/portable.h), before the swap:
+// no portable.txt in `target`, none in `fresh` (a marked zip never turns a copy portable); one there, its text in
+// `fresh`, whether the zip had one or not (the usual zips are unmarked, and portable.txt is no `stay` entry: a release
+// may ship it). False with `error`.
+bool carry_portable_mark(const std::string& target, const std::string& fresh, std::string* error);
 
 // A release's archive (kFolder: a zip or a tarball) unpacked into `to` (made here, refused when it exists), its one
 // top folder taken off when everything sits in one. Safe paths only (files.h). False with `error`; nothing left then.

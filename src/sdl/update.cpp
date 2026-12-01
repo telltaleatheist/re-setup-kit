@@ -405,6 +405,10 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
             fs::remove_all(fresh, ec);
             return r.words = "The update holds " + n + ", which stays with this copy (no release ships it): nothing was changed.", r;
           }
+        if (!carry_portable_mark(target.string(), fresh.string(), &why)) {
+          fs::remove_all(fresh, ec);
+          return r.words = "The update could not be put in place: " + why, r;
+        }
         script = windows_folder_script(u8(fresh), u8(target), own_pid(), src.no_restart ? "" : u8(fs::path(self)), src.stay);
       } else {
         // An old-default copy moves into the family folder (the Setup's /DIR) and restarts from there.
@@ -447,7 +451,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       if (appimage ? !extract_appimage(file, fresh.string(), marker, kAppImageSeconds, &why) : !unpack_release(file, fresh.string(), &why))
         return r.words = "The update could not be unpacked: " + why, r;
       fs::remove(file, ec);
-      const bool ok = swap_in(fresh.string(), target.string(), marker, &why, src.stay);
+      const bool ok = carry_portable_mark(target.string(), fresh.string(), &why) && swap_in(fresh.string(), target.string(), marker, &why, src.stay);
       fs::remove_all(fresh, ec);
       if (!ok) return r.words = "The update could not be put in place: " + why, r;
       // The new program must run before the restart asks it to (2026-11-28: one without its execute bit did nothing).

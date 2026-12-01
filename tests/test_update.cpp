@@ -300,6 +300,7 @@ TEST(update_foreign_files) {
   EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty() && !none);
   put(g / "install" / "deep" / "a.zbd", "a"), put(g / "rekit-update-failed.txt", "r"), put(g / "rebuild-game-folder.txt", "m");
   put(g / "rebuild-game.txt", "l"), put(g / "rebuild-games.txt", "g"), put(g / "lib" / ".DS_Store", "d");
+  put(g / "portable.txt", "p");  // portable mode's switch: the record never lists it (rekit/portable.h)
   EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty());
 #if !defined(_WIN32)
   std::error_code ec;
@@ -307,11 +308,12 @@ TEST(update_foreign_files) {
   EXPECT(!ec && rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty());
 #endif
   put(g / "lib" / "notes.txt", "n"), put(g / "rekit-mine.dat", "n"), put(g / "deeper" / "rekit-x.txt", "n");
+  put(g / "lib" / "portable.txt", "n");  // only beside the program is it the switch
   std::vector<std::string> got = rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen);
   std::sort(got.begin(), got.end());
-  EXPECT(got == (std::vector<std::string>{"deeper/rekit-x.txt", "lib/notes.txt", "rekit-mine.dat"}));
+  EXPECT(got == (std::vector<std::string>{"deeper/rekit-x.txt", "lib/notes.txt", "lib/portable.txt", "rekit-mine.dat"}));
   EXPECT(rekit::foreign_files(g.string(), {"install"}, 2, &none, &unseen).size() == 2);
-  EXPECT(rekit::foreign_files(g.string(), {}, 10, &none, &unseen).size() == 4);  // install/ is judged when it doesn't stay
+  EXPECT(rekit::foreign_files(g.string(), {}, 10, &none, &unseen).size() == 5);  // install/ is judged when it doesn't stay
   EXPECT(!unseen);
 #if !defined(_WIN32)
   // A subfolder this user can't open: what it holds is unseen, so the update must not go ahead.
@@ -321,6 +323,30 @@ TEST(update_foreign_files) {
   fs::permissions(g / "locked", fs::perms::owner_all, ec);
   EXPECT(unseen);
 #endif
+  fs::remove_all(dir);
+}
+
+// An update's unpacked copy keeps what the old copy had for portable mode (2026-11-30: the usual zips are unmarked
+// and the -portable zips marked, and portable.txt is no stay entry): a marked zip never turns a copy portable, and a
+// portable copy stays portable from either zip, with its own portable.txt.
+TEST(update_carries_the_portable_mark) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-portable-mark";
+  fs::remove_all(dir);
+  struct Case { const char* name; bool copy_marked, zip_marked; };
+  for (const Case& c : {Case{"marked zip, unmarked copy", false, true}, Case{"marked zip, marked copy", true, true},
+                        Case{"usual zip, marked copy", true, false}, Case{"usual zip, unmarked copy", false, false}}) {
+    const fs::path target = dir / c.name / "Game", fresh = dir / c.name / "Game.new";
+    put(target / "game.exe", "old"), put(fresh / "game.exe", "new");
+    if (c.copy_marked) put(target / "portable.txt", "the player's own words");
+    if (c.zip_marked) put(fresh / "portable.txt", "the zip's");
+    std::string error;
+    const bool ok = rekit::carry_portable_mark(target.string(), fresh.string(), &error);
+    const bool marked = fs::exists(fresh / "portable.txt");
+    std::printf("  %s: %s\n", c.name, !ok ? error.c_str() : !marked ? "none" : read(fresh / "portable.txt").c_str());
+    EXPECT(ok && marked == c.copy_marked);
+    if (marked) EXPECT(read(fresh / "portable.txt") == "the player's own words");
+    EXPECT(read(target / "game.exe") == "old" && fs::exists(target / "portable.txt") == c.copy_marked);  // the old copy untouched
+  }
   fs::remove_all(dir);
 }
 

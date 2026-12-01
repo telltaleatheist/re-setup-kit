@@ -31,11 +31,17 @@
 #include "rekit/program_record.h"
 #include "rekit/game_folder.h"
 #include "rekit/original.h"
+#include "rekit/portable.h"
 
 namespace fs = std::filesystem;
 
 namespace rekit {
 namespace {
+
+std::string lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
 
 using detail::Json;
 
@@ -354,7 +360,7 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
     if (name == ".DS_Store" || path == kFilesManifest) continue;
     if (!rel.has_parent_path() &&
         ((name.rfind("rekit-", 0) == 0 && rel.extension() == ".txt") || name == kGameFolderMark || name == kGamesFolderMark ||
-         name == kInstalledMark))
+         name == kInstalledMark || lower(name) == kPortableMark))
       continue;
     if (!std::binary_search(named.begin(), named.end(), path)) out.push_back(path);
   }
@@ -512,6 +518,24 @@ bool take_first_setup(const std::string& user_folder) {
   if (user_folder.empty()) return false;
   std::error_code ec;
   return fs::remove(fs::path(user_folder) / kFirstSetupName, ec);
+}
+
+bool carry_portable_mark(const std::string& target, const std::string& fresh, std::string* error) {
+  std::error_code ec;
+  const fs::path old = fs::path(target) / kPortableMark, now = fs::path(fresh) / kPortableMark;
+  if (!fs::is_regular_file(old, ec)) {
+    if (fs::exists(fs::symlink_status(now, ec)) && !fs::remove(now, ec))
+      return *error = "the update's " + std::string(kPortableMark) + " could not be taken out (" + ec.message() + ")", false;
+    return true;
+  }
+  std::ifstream in(old, std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), {});
+  if (!in.good() && !in.eof()) return *error = old.string() + " could not be read", false;
+  fs::remove(now, ec);
+  std::ofstream out(now, std::ios::binary | std::ios::trunc);
+  out << text;
+  if (!out.flush()) return *error = now.string() + " could not be written", false;
+  return true;
 }
 
 bool unpack_release(const std::string& archive, const std::string& to, std::string* error) {

@@ -17,7 +17,10 @@ folder or the registry and makes no shortcuts. Mac and Linux are unchanged for n
    program folder itself: the record check, CHECK MY FILES and an update's foreign-file check then never see a
    player's file. `user-data` is on every update's default `stay` list (it wasn't, so a fallback copy could never
    update: its files counted as foreign). `portable.txt` is not, since a stay name may never be in a release and
-   the zip ships it: each update brings it again (so deleting it lasts until the next update).
+   the portable zip ships it. Instead an in-game update keeps what the copy had (`carry_portable_mark`, before the
+   swap): a copy without it gets none, even from a marked zip; a copy with it keeps its own, even from the usual
+   unmarked zip (the one every updater fetches). The update's foreign-file check never counts it (the record never
+   lists it). So deleting it lasts, and a portable copy stays portable through its updates.
 3. **Can't be written** (a zip unpacked into Program Files, a read-only share): the copy uses the usual user
    folder and says so once, in the start note and the log: "portable.txt is here, but this folder can't be
    written: your files are kept in <user folder> instead."
@@ -58,7 +61,8 @@ folder or the registry and makes no shortcuts. Mac and Linux are unchanged for n
   std::vector<std::string>& saves)`, with its note (rule 4). Copies by `copy_folder` (checked); the mark is
   written last.
 - `portable_note(...)`: the start note's line, in the game's words.
-- Every update's `stay` gets `portable.txt` and `user-data` (the kit's update code).
+- Every update's `stay` gets `user-data`; `portable.txt` follows the old copy (`carry_portable_mark`) and the
+  foreign-file check skips it (the kit's update code).
 
 ## Each program
 
