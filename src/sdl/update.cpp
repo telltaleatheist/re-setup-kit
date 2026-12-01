@@ -53,9 +53,50 @@ unsigned long own_pid() {
 #endif
 }
 
+#if defined(_WIN32)
+// One argument for CreateProcessW's command line, as SDL quotes it (MSVC rules): in quotes when empty or holding
+// whitespace, a quote escaped, the backslashes before a quote (or the closing one) doubled.
+std::wstring quoted_arg(const std::string& a) {
+  const std::wstring w = fs::u8path(a).wstring();
+  const bool quotes = w.empty() || w.find_first_of(L" \t\r\n\v") != std::wstring::npos;
+  std::wstring out = quotes ? L"\"" : L"";
+  for (size_t i = 0; i < w.size(); ++i) {
+    size_t slashes = 0;
+    while (i < w.size() && w[i] == L'\\') ++slashes, ++i;
+    if (i == w.size()) {
+      out.append(quotes ? slashes * 2 : slashes, L'\\');
+      break;
+    }
+    if (w[i] == L'"') out.append(slashes * 2 + 1, L'\\');
+    else out.append(slashes, L'\\');
+    out += w[i];
+  }
+  if (quotes) out += L'"';
+  return out;
+}
+#endif
+
 // `args` started on their own, not waited for (they outlive this program); on Windows with no console window. `in`:
 // its working folder ("" this program's).
+// Windows (12-01, release gate W6): started with no handle of ours. SDL's start passes every inheritable handle on, and
+// a portable copy's log is open in its own user-data: the swap script then held a file in the folder it had to move
+// and every update of a portable copy was undone.
 bool start_detached(const std::vector<std::string>& args, const std::string& in = "") {
+#if defined(_WIN32)
+  if (args.empty()) return false;
+  std::wstring line;
+  for (const std::string& a : args) line += (line.empty() ? L"" : L" ") + quoted_arg(a);
+  const std::wstring folder = in.empty() ? std::wstring() : fs::u8path(in).wstring();
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, nullptr,
+                      folder.empty() ? nullptr : folder.c_str(), &si, &pi))
+    return false;
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+#else
   std::vector<const char*> argv;
   for (const std::string& a : args) argv.push_back(a.c_str());
   argv.push_back(nullptr);
@@ -64,18 +105,22 @@ bool start_detached(const std::vector<std::string>& args, const std::string& in 
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-#if defined(SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING)  // SDL 3.4; on 3.2 the swap script's own cd /d does it
+#if defined(SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING)
   if (!in.empty()) SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, in.c_str());
-#endif
-#if defined(_WIN32)
-  SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
 #endif
   SDL_Process* p = SDL_CreateProcessWithProperties(props);
   SDL_DestroyProperties(props);
   if (!p) return false;
   SDL_DestroyProcess(p);
   return true;
+#endif
 }
+
+}  // namespace
+
+bool start_helper(const std::vector<std::string>& args, const std::string& in) { return start_detached(args, in); }
+
+namespace {
 
 #if defined(__APPLE__)
 // `args` run and waited for: its exit code (-1 not started), its output in `out`.

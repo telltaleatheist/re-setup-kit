@@ -97,6 +97,11 @@ bool download_update(const UpdateSource& src, const UpdateCheck& check, const st
 // program: a Mac app in an admin's Applications). The UPDATES page then offers the release page instead.
 std::string update_blocked(const UpdateSource& src, InstallKind kind);
 
+// The update's helper (the swap script, a restart) started on its own and not waited for, in `in` ("" this program's
+// folder). On Windows it gets none of this program's handles: a file the game has open (a portable copy's log in its
+// own user-data) would keep the helper from moving the folder it is in.
+bool start_helper(const std::vector<std::string>& args, const std::string& in);
+
 // What install_update did.
 struct UpdateInstall {
   bool quit = false;    // true: the game quits now (the swap and the restart are done or waiting for it to go)

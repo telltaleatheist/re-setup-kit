@@ -612,6 +612,48 @@ TEST(update_folder_script_waits_out_a_held_file) {
   fs::remove_all(dir);
 }
 
+// The swap started as the game starts it (start_helper) while the game has a file open inside the copy (a portable copy's
+// log in its user-data, opened as the C runtime opens it: inheritable), the game gone before the first move (12-01,
+// release gate W6): the helper holds nothing of the game's, so the copy is swapped at the first try.
+TEST(update_helper_holds_nothing_of_the_game) {
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-sdl" / "helper-handles";
+  fs::remove_all(dir);
+  const auto u8s = [](const fs::path& p) {
+    const std::u8string t = p.u8string();
+    return std::string(t.begin(), t.end());
+  };
+  const fs::path game = dir / "Demo", fresh = dir / "Demo.new", helper = dir / "temp";
+  put(game / "demo.exe", "old"), put(game / "user-data" / "save.sav", "progress"), put(game / "user-data" / "demo.log", "log"),
+      put(fresh / "demo.exe", "new");
+  fs::create_directories(helper);
+  const fs::path script = helper / rekit::kUpdateScriptName, note = helper / rekit::kUpdateFailedName, waits = helper / rekit::kUpdateRetriesName;
+  // The game: a process the script waits for (ping, about 2 s), so the log is closed here before the first move.
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION game_proc{};
+  std::wstring ping = L"C:\\Windows\\System32\\PING.EXE -n 3 127.0.0.1";
+  EXPECT(CreateProcessW(nullptr, ping.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &game_proc));
+  std::ofstream(script, std::ios::binary) << rekit::windows_folder_script(u8s(fresh), u8s(game), game_proc.dwProcessId, "", {"user-data"});
+  SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
+  HANDLE log = CreateFileW((game / "user-data" / "demo.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  EXPECT(log != INVALID_HANDLE_VALUE);
+  const auto t0 = std::chrono::steady_clock::now();
+  EXPECT(rekit::sdl::start_helper({"C:\\Windows\\System32\\cmd.exe", "/d", "/c", u8s(script)}, u8s(helper)));
+  CloseHandle(log);  // the game ends: its own handle closed
+  WaitForSingleObject(game_proc.hProcess, 10000);
+  CloseHandle(game_proc.hThread), CloseHandle(game_proc.hProcess);
+  while (fs::exists(script) && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(40))
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  std::printf("  helper: %.1f s, %s, tries noted: %s\n", secs, fs::exists(note) ? "the failure noted" : "no failure note",
+              fs::exists(waits) ? read(waits).c_str() : "none\n");
+  EXPECT(read(game / "demo.exe") == "new" && read(game / "user-data" / "save.sav") == "progress" && read(game / "user-data" / "demo.log") == "log");
+  EXPECT(!fs::exists(fresh) && !fs::exists(dir / "Demo.old") && !fs::exists(note) && !fs::exists(waits) && !fs::exists(script));
+  fs::remove_all(dir);
+}
+
 // The Setup script's failure path, run for real with a stand-in Setup (this program, copied, ending with the code
 // asked for): a non-zero end (a declined permission prompt ends the Setup so) leaves "setup <code> <scope>" beside the
 // script; a Setup that ends well leaves nothing.
