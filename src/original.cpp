@@ -140,7 +140,7 @@ bool read_original(const std::string& catalog_json, const std::string& key, bool
   if (!out->empty()) return true;
   if (!original_ok) return *why = bad_original, false;
   if (!compact_ok) return *why = bad_compact, false;
-  if (!entry->at("original") && !entry->at("compact")) return *why = "the catalog lists no source of the game's files", false;
+  if (!entry->at("original") && !entry->at("compact")) return *why = kNoSourceWhy, false;
   return *why = "the catalog lists no source this version of the game reads", false;
 }
 

@@ -223,6 +223,7 @@ class Screen {
     std::string why;                      // missing: why, in plain words
     std::vector<OriginalSource> sources;  // what the catalog offers for it
     bool tried = false;                   // a download was tried or declined: RETRY
+    bool no_source = false;               // the signed catalog lists none for it: no DOWNLOAD or RETRY button
   };
   std::vector<NeedRow> rows_;
   bool needs_on_ = false;                // the needs' part has begun
@@ -326,7 +327,7 @@ void Screen::layout() {
           if (!rows_[i].where.empty()) continue;
           const int y = row_y(i) + 60, id = kNeedRow + static_cast<int>(i) * 8;
           int x = kCx + 16;
-          if (!g_.original_catalogs.empty()) add(id + kRowGet, {x, y, 120, 34}, rows_[i].tried ? "RETRY" : "DOWNLOAD"), x += 130;
+          if (!g_.original_catalogs.empty() && !rows_[i].no_source) add(id + kRowGet, {x, y, 120, 34}, rows_[i].tried ? "RETRY" : "DOWNLOAD"), x += 130;
           add(id + kRowSearch, {x, y, 150, 34}, "SEARCH AGAIN"), x += 160;
           add(id + kRowFolder, {x, y, 150, 34}, "PICK A FOLDER"), x += 160;
           add(id + kRowFile, {x, y, 130, 34}, "PICK A FILE");
@@ -939,6 +940,7 @@ void Screen::needs_answered() {
   for (size_t k = 0; k < needs_rows_asked_.size() && k < needs_answer_.size(); ++k) {
     NeedRow& row = rows_[needs_rows_asked_[k]];
     row.sources = needs_answer_[k];
+    row.no_source = row.sources.empty() && needs_why_[k] == kNoSourceWhy;
     if (row.sources.empty()) row.why = "not found on this computer, and it can't be downloaded now (" + needs_why_[k] + ")";
     else if (row.where.empty()) queue_.push_back(needs_rows_asked_[k]);
     say("needs: %s", g_.needs[needs_rows_asked_[k]].title + ": " + std::to_string(row.sources.size()) + " sources offered");

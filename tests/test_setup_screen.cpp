@@ -1185,7 +1185,8 @@ TEST(setup_screen_needs_other_games_files) {
   auto h = [](const std::string& s) { return rekit::sha256_hex(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
   const std::string served = tmp("needs-served"), a = "files of A", b = "files of B";
   put(fs::path(served) / "a.zip", a), put(fs::path(served) / "b.zip", b);
-  const auto entry = [&](const char* key, const char* file, const std::string& bytes, bool bad) {
+  const auto entry = [&](const char* key, const char* file, const std::string& bytes, bool bad, bool none = false) {
+    if (none) return "{\"key\": \"" + std::string(key) + "\", \"name\": \"" + key + "\", \"downloads\": false}";  // a switched-off game: no sources
     return "{\"key\": \"" + std::string(key) + "\", \"name\": \"" + key + "\", \"original\": [{\"url\": \"" +
            file_url(fs::path(served) / file) + "\", \"sha256\": \"" + (bad ? std::string(64, 'a') : h(bytes)) +
            "\", \"size\": " + std::to_string(bytes.size()) + ", \"name\": \"" + file + "\", \"note\": \"the Internet Archive\"}]}";
@@ -1197,9 +1198,11 @@ TEST(setup_screen_needs_other_games_files) {
     bool bad_b;        // B's catalog sum wrong: its download fails
     std::string steps; // REKIT_SETUP_NEEDS
     bool ready;
+    bool none = false; // the catalog lists no source for either: no DOWNLOAD or RETRY anywhere (BT-63)
   };
   const std::vector<Case> cases = {
       {"found", true, false, "", true},
+      {"no_source", false, false, "", false, true},
       {"download", false, false, "download", true},
       {"later", false, false, "later", false},
       {"retry", false, true, "download,row1:get,play", false},  // PLAY pressed with B missing: nothing
@@ -1219,7 +1222,7 @@ TEST(setup_screen_needs_other_games_files) {
     penv.set("LOCALAPPDATA", (home / "Local").string());
     penv.set("REKIT_APPLICATIONS", (home / "Applications").string());
     penv.set("RE_KIT_TEST", "1");
-    const std::string text = "{\"revision\": 4, \"games\": [" + entry("needa", "a.zip", a, false) + ", " + entry("needb", "b.zip", b, c.bad_b) + "]}";
+    const std::string text = "{\"revision\": 4, \"games\": [" + entry("needa", "a.zip", a, false, c.none) + ", " + entry("needb", "b.zip", b, c.bad_b, c.none) + "]}";
     const std::string cat = (home / "catalog.json").string();
     put(cat, text);
     put(cat + ".sig", test_keys::sign(text, 1));
@@ -1260,6 +1263,14 @@ TEST(setup_screen_needs_other_games_files) {
     if (c.found) {
       EXPECT(r.needs == std::vector<std::string>({mine_a.string(), mine_b.string()}) && installs == 0);
       EXPECT(!run.starts("window ") && !fs::exists(root / "Need A"));  // no window, nothing written
+      continue;
+    }
+    if (c.none) {  // asked, answered with nothing to download: straight to the rows, none of them offering DOWNLOAD
+      EXPECT(run.has("screen needs: SEARCH AGAIN, PICK A FOLDER, PICK A FILE, SEARCH AGAIN, PICK A FOLDER, PICK A FILE, PLAY, QUIT"));
+      bool offered = false;
+      for (const std::string& l : run.log) offered = offered || (l.rfind("screen ", 0) == 0 && (l.find("DOWNLOAD") != std::string::npos || l.find("RETRY") != std::string::npos));
+      EXPECT(!offered && !run.starts("screen needs-ask: ") && installs == 0 && !fs::exists(root / "Need A"));
+      EXPECT(run.has("row Need A: missing, not found on this computer, and it can't be downloaded now (the catalog lists no source of the game's files)"));
       continue;
     }
     EXPECT(run.has("window small"));

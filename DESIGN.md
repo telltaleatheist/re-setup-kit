@@ -215,6 +215,12 @@ Nothing is fetched unless the catalog lists a source and the player asks.
   FOUND ON THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A
   FOLDER, SEARCH AGAIN) and DOWNLOAD THEM. A game that already has its
   files never opens the setup at all.
+- **No source is offered no button (BT-63).** When the signed catalog has no
+  `original` or `compact` for a game's entry (its `"downloads"` switched off),
+  the first start goes straight to its pickers, and the Needs screen's row for
+  that game has no DOWNLOAD or RETRY, only SEARCH AGAIN, PICK A FOLDER and PICK
+  A FILE (`NeedRow::no_source`, read_original's `kNoSourceWhy`). A catalog that
+  could not be reached still offers RETRY.
 - **A test run has no network (2026-11-27).** `RE_KIT_TEST=1` (a game's
   test runs set it): no catalog is asked and `fetch_url` refuses any
   address but file:///, before curl.

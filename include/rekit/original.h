@@ -16,6 +16,9 @@ struct OriginalSource {
 };
 constexpr int kMaxOriginalSources = 4;
 
+// read_original's reason when the entry lists no source at all (a game whose downloads are switched off): no DOWNLOAD is offered.
+inline constexpr const char* kNoSourceWhy = "the catalog lists no source of the game's files";
+
 // The sources of the entry whose "key" is `key` in `catalog_json`'s "games", each checked: an https:// address with a
 // plain host (file:/// as well when `allow_file`, for checks), a 64-hex sha256, a size in bytes, a plain file name
 // (letters, digits, spaces and "-_.()',"). Its "original" sources first, in order, then its "compact" ones (2026-11-27:
